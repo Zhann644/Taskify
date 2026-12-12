@@ -42,6 +42,8 @@ export const backend = {
   attachResize: (cols: number, rows: number) =>
     invoke<void>('attach_resize', { cols, rows }),
   attachClose: () => invoke<void>('attach_close'),
+
+  notify: (title: string, body: string) => invoke<void>('notify', { title, body }),
 };
 
 export function errorMessage(error: unknown): string {

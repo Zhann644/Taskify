@@ -56,7 +56,7 @@ describe('units API', () => {
     expect(unit).toMatchObject({
       key: 'hello',
       name: 'hello-unit',
-      cwd: join(unitsDir, 'hello'),
+      cwd: null,
       timeoutMs: 300_000,
       shell: false,
     });

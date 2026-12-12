@@ -120,6 +120,23 @@ export function statusLabel(status: string): string {
   }
 }
 
+export function statusText(status: string): string {
+  switch (status) {
+    case 'running':
+      return '运行中';
+    case 'exited':
+      return '已完成';
+    case 'failed':
+      return '失败';
+    case 'killed':
+      return '已终止';
+    case 'lost':
+      return '丢失';
+    default:
+      return status;
+  }
+}
+
 export function statusClass(status: string): string {
   return `status status-${status}`;
 }

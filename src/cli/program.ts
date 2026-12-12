@@ -245,7 +245,7 @@ function registerRun(program: Command): void {
       let command: string[];
       let useShell: boolean;
       let taskName: string | undefined;
-      let cwd: string;
+      let cwd: string | undefined;
       let timeoutMs: number | undefined;
       let env: Record<string, string>;
       let cols: number;
@@ -259,8 +259,8 @@ function registerRun(program: Command): void {
         }
         command = [...unit.command, ...args];
         useShell = options.argv ? false : options.shell ?? unit.shell;
-        taskName = options.name ?? unit.manifest.name ?? unit.key;
-        cwd = options.cwd ? resolvePath(options.cwd) : unit.cwd;
+        taskName = options.name ?? unit.manifest.name;
+        cwd = options.cwd ? resolvePath(options.cwd) : unit.cwd ?? undefined;
         timeoutMs = options.timeout !== undefined ? parseDuration(options.timeout) : unit.timeoutMs ?? undefined;
         env = { ...(unit.manifest.env ?? {}), ...parseEnvPairs(options.env) };
         cols = parseRange(options.cols ?? unit.manifest.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS);
@@ -291,7 +291,7 @@ function registerRun(program: Command): void {
       const request: CreateTaskRequest = {
         command,
         shell: useShell,
-        cwd,
+        ...(cwd ? { cwd } : {}),
         env,
         cols,
         rows,
@@ -384,7 +384,7 @@ function registerUnit(program: Command): void {
         ['source', loaded.source],
         ['description', loaded.manifest.description ?? '-'],
         ['timeout', formatUnitTimeout(loaded.manifest.timeout)],
-        ['cwd', loaded.cwd],
+        ['cwd', loaded.cwd ?? 'server default'],
         ['command', loaded.command.join(' ')],
         ['shell', String(loaded.shell)],
         ['backend', loaded.manifest.backend ?? 'auto'],

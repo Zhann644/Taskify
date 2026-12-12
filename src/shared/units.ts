@@ -29,7 +29,7 @@ export interface UnitDetail {
   source: string;
   manifest: UnitManifest;
   command: string[];
-  cwd: string;
+  cwd: string | null;
   shell: boolean;
   commandWasString: boolean;
   timeoutMs: number | null;

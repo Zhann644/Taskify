@@ -4,14 +4,20 @@ use http::HeaderValue;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
 const KEYRING_SERVICE: &str = "taskify-desktop";
 const KEYRING_USER: &str = "server";
+const APP_ID: &str = "dev.taskify.desktop";
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone)]
 struct StoredConfig {
@@ -75,6 +81,10 @@ impl AppState {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             get_config,
@@ -96,10 +106,133 @@ pub fn run() {
             attach_open,
             attach_input,
             attach_resize,
-            attach_close
+            attach_close,
+            notify
         ])
+        .setup(|app| {
+            setup_tray(app.handle())?;
+            if !std::env::args().any(|arg| arg == "--hidden") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !QUITTING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running taskify desktop");
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "打开任务列表", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart = CheckMenuItem::with_id(
+        app,
+        "autostart",
+        "开机自启",
+        true,
+        autostart_enabled,
+        None::<&str>,
+    )?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+
+    let menu = Menu::new(app)?;
+    menu.append(&show)?;
+    menu.append(&settings)?;
+    menu.append(&autostart)?;
+    menu.append(&separator)?;
+    menu.append(&quit)?;
+
+    let autostart_for_event = autostart.clone();
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+
+    TrayIconBuilder::new()
+        .icon(icon)
+        .tooltip("Taskify")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "show" => show_main(app, "tasks"),
+            "settings" => show_main(app, "settings"),
+            "autostart" => {
+                let checked = autostart_for_event.is_checked().unwrap_or(false);
+                let result = if checked {
+                    app.autolaunch().disable()
+                } else {
+                    app.autolaunch().enable()
+                };
+                if result.is_ok() {
+                    let _ = autostart_for_event.set_checked(!checked);
+                }
+            }
+            "quit" => {
+                QUITTING.store(true, Ordering::SeqCst);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle(), "tasks");
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}
+
+fn show_main(app: &AppHandle, view: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit("taskify-open-view", view);
+}
+
+#[tauri::command]
+fn notify(title: String, body: String) -> Result<(), String> {
+    notify_impl(title, body)
+}
+
+#[cfg(target_os = "windows")]
+fn notify_impl(title: String, body: String) -> Result<(), String> {
+    use tauri_winrt_notification::{Duration as ToastDuration, Sound, Toast};
+
+    let make = |app_id: &str| {
+        Toast::new(app_id)
+            .title(&title)
+            .text1(&body)
+            .sound(None)
+            .duration(ToastDuration::Short)
+    };
+
+    match make(APP_ID).show() {
+        Ok(()) => Ok(()),
+        Err(first) => make(Toast::POWERSHELL_APP_ID)
+            .show()
+            .map_err(|error| format!("notification failed: {first}; fallback failed: {error}")),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn notify_impl(_title: String, _body: String) -> Result<(), String> {
+    Ok(())
 }
 
 fn config_view(server_url: Option<String>, has_token: bool) -> ConfigView {

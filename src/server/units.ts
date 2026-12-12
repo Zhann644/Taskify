@@ -27,7 +27,7 @@ interface LoadedUnit {
   manifest: UnitManifest;
   command: string[];
   commandWasString: boolean;
-  cwd: string;
+  cwd: string | null;
   shell: boolean;
   timeoutMs: number | null;
 }
@@ -204,7 +204,7 @@ export class UnitStore {
       manifest,
       command,
       commandWasString,
-      cwd: manifest.cwd ? resolve(dir, manifest.cwd) : dir,
+      cwd: manifest.cwd ? resolve(dir, manifest.cwd) : null,
       shell: manifest.shell ?? commandWasString,
       timeoutMs,
     };

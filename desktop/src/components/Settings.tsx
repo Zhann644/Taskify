@@ -1,20 +1,38 @@
 import { useEffect, useState } from 'react';
 import { backend, errorMessage } from '../api';
-import type { ConfigView, ServerInfo } from '../types';
+import type { ConfigView, NotificationSettings, NotificationScope, TaskStatus } from '../types';
+
+const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
+  { value: 'running', label: '开始运行' },
+  { value: 'exited', label: '已完成' },
+  { value: 'failed', label: '失败' },
+  { value: 'killed', label: '被终止' },
+  { value: 'lost', label: '丢失' },
+];
 
 interface SettingsProps {
   config: ConfigView | null;
-  info: ServerInfo | null;
+  notifications: NotificationSettings;
   onSaved: (config: ConfigView) => void;
-  onCleared: () => void;
+  onRequestClear: () => void;
+  onNotificationsChange: (settings: NotificationSettings) => void;
+  onTestNotification: () => void;
+  onBack: () => void;
 }
 
-export function Settings({ config, info, onSaved, onCleared }: SettingsProps) {
+export function Settings({
+  config,
+  notifications,
+  onSaved,
+  onRequestClear,
+  onNotificationsChange,
+  onTestNotification,
+  onBack,
+}: SettingsProps) {
   const [serverUrl, setServerUrl] = useState(config?.serverUrl ?? '');
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (config?.serverUrl) setServerUrl(config.serverUrl);
@@ -23,12 +41,10 @@ export function Settings({ config, info, onSaved, onCleared }: SettingsProps) {
   const save = async (): Promise<void> => {
     setSaving(true);
     setError(null);
-    setNotice(null);
     try {
       const saved = await backend.saveConfig(serverUrl, token.trim() ? token : null);
       setToken('');
       onSaved(saved);
-      setNotice('Saved. Connecting…');
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -36,82 +52,125 @@ export function Settings({ config, info, onSaved, onCleared }: SettingsProps) {
     }
   };
 
-  const clear = async (): Promise<void> => {
-    if (!window.confirm('Remove the saved server URL and stop event subscriptions?')) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await backend.clearConfig();
-      onCleared();
-      setServerUrl('');
-      setToken('');
-      setNotice('Configuration cleared.');
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setSaving(false);
-    }
+  const toggleStatus = (status: TaskStatus, checked: boolean): void => {
+    const statuses = checked
+      ? [...notifications.statuses, status]
+      : notifications.statuses.filter((value) => value !== status);
+    onNotificationsChange({ ...notifications, statuses });
+  };
+
+  const setScope = (scope: NotificationScope): void => {
+    onNotificationsChange({ ...notifications, scope });
   };
 
   return (
-    <div className="settings-page">
-      <div className="page-title">
+    <div className="settings-view">
+      <div className="section-head">
         <div>
-          <h1>Settings</h1>
-          <p>Connect to the Taskify daemon over Tailscale. The token is stored in Windows Credential Manager.</p>
+          <h2>设置</h2>
+          <p>连接信息和任务通知</p>
         </div>
+        <button type="button" className="button" onClick={onBack}>
+          返回
+        </button>
       </div>
 
-      <section className="panel settings-panel">
+      <section className="panel">
+        <h3>连接</h3>
         <label className="field">
-          <span>Server URL</span>
+          <span>服务器地址</span>
           <input
             value={serverUrl}
             onChange={(event) => setServerUrl(event.target.value)}
-            placeholder="http://server.tailnet.ts.net:7420"
+            placeholder="http://100.x.x.x:7420"
             spellCheck={false}
           />
-          <small>Use the daemon's Tailscale IP or MagicDNS name. No TLS is required on the tailnet.</small>
         </label>
-
         <label className="field">
-          <span>Admin token</span>
+          <span>Token</span>
           <input
             type="password"
             value={token}
             onChange={(event) => setToken(event.target.value)}
-            placeholder={config?.hasToken ? 'saved — leave blank to keep' : 'paste token'}
+            placeholder={config?.hasToken ? '已保存，留空保持不变' : '粘贴 token'}
             spellCheck={false}
           />
-          <small>Stored via the Rust side in Windows Credential Manager; it is never sent back to the UI.</small>
+          <small>只保存在 Windows Credential Manager，不会回传到页面。</small>
         </label>
-
         {error && <div className="inline-error">{error}</div>}
-        {notice && <div className="inline-notice">{notice}</div>}
-
         <div className="button-row">
           <button type="button" className="button button-primary" onClick={() => void save()} disabled={saving}>
-            {saving ? 'Saving…' : 'Save and connect'}
+            {saving ? '保存中…' : '保存并连接'}
           </button>
-          <button type="button" className="button" onClick={() => void clear()} disabled={saving}>
-            Clear configuration
+          <button type="button" className="button" onClick={onRequestClear}>
+            清空配置
           </button>
         </div>
       </section>
 
-      {info && (
-        <section className="panel">
-          <h2>Server</h2>
-          <div className="meta-grid">
-            <div><span>Version</span><strong>{info.version}</strong></div>
-            <div><span>Node</span><strong>{info.node}</strong></div>
-            <div><span>Platform</span><strong>{info.platform}</strong></div>
-            <div><span>PTY</span><strong>{info.ptyAvailable ? 'available' : 'fallback to pipe'}</strong></div>
-            <div><span>Host</span><strong>{info.host}:{info.port}</strong></div>
-            <div><span>Max tasks</span><strong>{info.maxTasks}</strong></div>
+      <section className="panel">
+        <div className="panel-title">
+          <div>
+            <h3>任务通知</h3>
+            <p>订阅状态变化后直接发系统通知，静音，不弹应用内提示。</p>
           </div>
-        </section>
-      )}
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={notifications.enabled}
+              onChange={(event) =>
+                onNotificationsChange({ ...notifications, enabled: event.target.checked })
+              }
+            />
+            <span />
+          </label>
+        </div>
+
+        <div className={notifications.enabled ? 'notification-body' : 'notification-body disabled'}>
+          <div className="field">
+            <span>通知范围</span>
+            <div className="choice-row">
+              <label className="choice">
+                <input
+                  type="radio"
+                  checked={notifications.scope === 'subscribed'}
+                  onChange={() => setScope('subscribed')}
+                />
+                <span>仅订阅的任务</span>
+              </label>
+              <label className="choice">
+                <input
+                  type="radio"
+                  checked={notifications.scope === 'all'}
+                  onChange={() => setScope('all')}
+                />
+                <span>所有任务</span>
+              </label>
+            </div>
+            <small>在任务列表点铃铛可以订阅单个任务。</small>
+          </div>
+
+          <div className="field">
+            <span>触发状态</span>
+            <div className="status-options">
+              {STATUS_OPTIONS.map((option) => (
+                <label key={option.value} className="choice">
+                  <input
+                    type="checkbox"
+                    checked={notifications.statuses.includes(option.value)}
+                    onChange={(event) => toggleStatus(option.value, event.target.checked)}
+                  />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <button type="button" className="button" onClick={onTestNotification}>
+            发送测试通知
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

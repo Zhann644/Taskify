@@ -44,7 +44,7 @@ describe('UnitStore', () => {
     expect(unit.key).toBe('demo');
     expect(unit.name).toBe('demo task');
     expect(unit.command).toEqual([join(unitDir, 'run.sh')]);
-    expect(unit.cwd).toBe(unitDir);
+    expect(unit.cwd).toBeNull();
     expect(unit.shell).toBe(false);
     expect(unit.timeoutMs).toBe(300_000);
     expect(store.list()).toMatchObject([{ key: 'demo', name: 'demo task', timeout: '5m' }]);

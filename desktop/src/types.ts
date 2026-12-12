@@ -69,7 +69,7 @@ export interface UnitDetail {
   source: string;
   manifest: UnitManifest;
   command: string[];
-  cwd: string;
+  cwd: string | null;
   shell: boolean;
   commandWasString: boolean;
   timeoutMs: number | null;
@@ -121,6 +121,14 @@ export interface AttachEvent {
   data?: string;
   message?: Record<string, unknown> | string;
   reason?: string | null;
+}
+
+export type NotificationScope = 'all' | 'subscribed';
+
+export interface NotificationSettings {
+  enabled: boolean;
+  scope: NotificationScope;
+  statuses: TaskStatus[];
 }
 
 export function isTerminalStatus(status: TaskStatus): boolean {

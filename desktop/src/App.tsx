@@ -1,62 +1,121 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { backend, errorMessage, isTauriRuntime } from './api';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { CreateTaskModal } from './components/CreateTaskModal';
 import { Settings } from './components/Settings';
 import { TerminalPanel } from './components/TerminalPanel';
 import type {
   ConfigView,
   EventsStatus,
+  NotificationSettings,
   ServerEvent,
-  ServerInfo,
   Task,
-  UnitDetail,
+  TaskStatus,
   UnitSummary,
 } from './types';
-import { isTerminalStatus } from './types';
-import {
-  commandText,
-  formatDate,
-  formatDuration,
-  formatRelative,
-  statusClass,
-  statusLabel,
-  timeoutLabel,
-  truncate,
-} from './utils';
+import { formatRelative, statusText, truncate } from './utils';
 
-type View = 'tasks' | 'units' | 'settings';
+type View = 'tasks' | 'settings';
+
+interface ConfirmState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  action: () => Promise<void> | void;
+}
 
 const EMPTY_CONFIG: ConfigView = { serverUrl: null, hasToken: false };
+const NOTIFY_KEY = 'taskify.notify.settings.v1';
+const SUBSCRIBE_KEY = 'taskify.notify.tasks.v1';
+const STATUS_VALUES: TaskStatus[] = ['running', 'exited', 'failed', 'killed', 'lost'];
+
+function defaultNotifications(): NotificationSettings {
+  return {
+    enabled: false,
+    scope: 'subscribed',
+    statuses: ['exited', 'failed', 'killed', 'lost'],
+  };
+}
+
+function loadNotifications(): NotificationSettings {
+  try {
+    const raw = localStorage.getItem(NOTIFY_KEY);
+    if (!raw) return defaultNotifications();
+    const parsed = JSON.parse(raw) as Partial<NotificationSettings>;
+    const statuses = Array.isArray(parsed.statuses)
+      ? parsed.statuses.filter((value): value is TaskStatus => STATUS_VALUES.includes(value as TaskStatus))
+      : defaultNotifications().statuses;
+    return {
+      enabled: parsed.enabled === true,
+      scope: parsed.scope === 'all' ? 'all' : 'subscribed',
+      statuses,
+    };
+  } catch {
+    return defaultNotifications();
+  }
+}
+
+function loadSubscriptions(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SUBSCRIBE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function BellIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+      <path
+        d="M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6.5H4c.5-1 2-2.5 2-6.5Z"
+        fill={filled ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path d="M10 18a2 2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
 
 export default function App() {
   const tauri = isTauriRuntime();
   const [config, setConfig] = useState<ConfigView | null>(null);
-  const [info, setInfo] = useState<ServerInfo | null>(null);
   const [connected, setConnected] = useState(false);
   const [eventsStatus, setEventsStatus] = useState<string>('offline');
   const [view, setView] = useState<View>('tasks');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [units, setUnits] = useState<UnitSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [selectedUnitKey, setSelectedUnitKey] = useState<string | null>(null);
-  const [selectedUnit, setSelectedUnit] = useState<UnitDetail | null>(null);
-  const [logs, setLogs] = useState('');
-  const [follow, setFollow] = useState(true);
-  const [query, setQuery] = useState('');
   const [showCreate, setShowCreate] = useState(false);
-  const [createUnit, setCreateUnit] = useState<string | null>(null);
   const [terminalTask, setTerminalTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [notifications, setNotifications] = useState<NotificationSettings>(loadNotifications);
+  const [subscribed, setSubscribed] = useState<Set<string>>(loadSubscriptions);
 
-  const selectedRef = useRef<string | null>(null);
-  const logRef = useRef<HTMLPreElement | null>(null);
+  const notificationsRef = useRef(notifications);
+  const subscribedRef = useRef(subscribed);
+  const tasksRef = useRef<Map<string, Task>>(new Map());
+  const baselineSeqRef = useRef(0);
+  const maxSeqRef = useRef(0);
 
   useEffect(() => {
-    selectedRef.current = selectedId;
-  }, [selectedId]);
+    notificationsRef.current = notifications;
+    localStorage.setItem(NOTIFY_KEY, JSON.stringify(notifications));
+  }, [notifications]);
+
+  useEffect(() => {
+    subscribedRef.current = subscribed;
+    localStorage.setItem(SUBSCRIBE_KEY, JSON.stringify([...subscribed]));
+  }, [subscribed]);
+
+  useEffect(() => {
+    tasksRef.current = new Map(tasks.map((task) => [task.id, task]));
+  }, [tasks]);
 
   const refreshTasks = useCallback(async (): Promise<void> => {
     try {
@@ -67,10 +126,11 @@ export default function App() {
         return b.updatedAt.localeCompare(a.updatedAt);
       });
       setTasks(list);
-      const current = selectedRef.current;
-      if (current && !list.some((task) => task.id === current)) {
-        setSelectedId(null);
-      }
+      tasksRef.current = new Map(list.map((task) => [task.id, task]));
+      setSubscribed((previous) => {
+        const next = new Set([...previous].filter((id) => list.some((task) => task.id === id)));
+        return next.size === previous.size ? previous : next;
+      });
     } catch (caught) {
       setError(errorMessage(caught));
     }
@@ -84,22 +144,14 @@ export default function App() {
     }
   }, []);
 
-  const loadLogs = useCallback(async (id: string): Promise<void> => {
-    try {
-      const chunk = await backend.taskLogs(id, undefined, 256 * 1024);
-      setLogs(chunk.text);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }, []);
-
   const connect = useCallback(async (): Promise<void> => {
     setBusy(true);
     setError(null);
     setEventsStatus('connecting');
     try {
-      const serverInfo = await backend.serverInfo();
-      setInfo(serverInfo);
+      const info = await backend.serverInfo();
+      baselineSeqRef.current = info.eventSeq;
+      maxSeqRef.current = Math.max(maxSeqRef.current, info.eventSeq);
       await backend.startEvents();
       await Promise.all([refreshTasks(), refreshUnits()]);
       setConnected(true);
@@ -120,25 +172,59 @@ export default function App() {
     let disposed = false;
     const unlisteners: UnlistenFn[] = [];
 
+    const notifyForEvent = (payload: ServerEvent): void => {
+      if (payload.seq <= baselineSeqRef.current) return;
+      const prefs = notificationsRef.current;
+      if (!prefs.enabled) return;
+
+      let status: TaskStatus | null = null;
+      if (payload.type === 'task.started') {
+        status = 'running';
+      } else if (payload.type === 'task.exited') {
+        const candidate = payload.data.status;
+        if (typeof candidate === 'string' && STATUS_VALUES.includes(candidate as TaskStatus)) {
+          status = candidate as TaskStatus;
+        }
+      }
+      if (!status || !prefs.statuses.includes(status)) return;
+
+      const taskId = payload.taskId;
+      if (!taskId) return;
+      if (prefs.scope === 'subscribed' && !subscribedRef.current.has(taskId)) return;
+
+      const eventTask = payload.data.task as { name?: unknown } | undefined;
+      const taskName =
+        (typeof eventTask?.name === 'string' ? eventTask.name : undefined) ??
+        tasksRef.current.get(taskId)?.name ??
+        `任务 ${taskId}`;
+      const exitCode = payload.data.exitCode;
+      const suffix = typeof exitCode === 'number' ? ` · exit ${exitCode}` : '';
+      void backend.notify('Taskify', `${taskName} · ${statusText(status)}${suffix}`).catch(() => {});
+    };
+
     const init = async (): Promise<void> => {
       unlisteners.push(
         await listen<ServerEvent>('taskify-event', (event) => {
           const payload = event.payload;
+          if (typeof payload.seq === 'number') {
+            maxSeqRef.current = Math.max(maxSeqRef.current, payload.seq);
+            if (payload.seq > baselineSeqRef.current) {
+              notifyForEvent(payload);
+              baselineSeqRef.current = payload.seq;
+            }
+          }
           void refreshTasks();
-          if (selectedRef.current && payload.taskId === selectedRef.current) {
-            void loadLogs(selectedRef.current);
-          }
-          if (payload.type === 'server.reset') {
-            void refreshUnits();
-          }
         }),
       );
       unlisteners.push(
         await listen<EventsStatus>('taskify-events-status', (event) => {
           setEventsStatus(event.payload.status);
-          if (event.payload.status === 'connected') {
-            void refreshTasks();
-          }
+          if (event.payload.status === 'connected') void refreshTasks();
+        }),
+      );
+      unlisteners.push(
+        await listen<string>('taskify-open-view', (event) => {
+          setView(event.payload === 'settings' ? 'settings' : 'tasks');
         }),
       );
 
@@ -164,7 +250,7 @@ export default function App() {
       for (const unlisten of unlisteners) unlisten();
       void backend.stopEvents().catch(() => {});
     };
-  }, [connect, loadLogs, refreshTasks, refreshUnits, tauri]);
+  }, [connect, refreshTasks, tauri]);
 
   useEffect(() => {
     if (!connected) return;
@@ -174,76 +260,21 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [connected, refreshTasks]);
 
-  useEffect(() => {
-    if (!connected) return;
-    const timer = window.setInterval(() => {
-      void refreshUnits();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [connected, refreshUnits]);
-
-  useEffect(() => {
-    setSelectedTask(tasks.find((task) => task.id === selectedId) ?? null);
-  }, [tasks, selectedId]);
-
-  useEffect(() => {
-    if (!selectedId) {
-      setLogs('');
-      return;
+  const updateNotifications = (next: NotificationSettings): void => {
+    if (next.enabled && !notificationsRef.current.enabled) {
+      baselineSeqRef.current = maxSeqRef.current;
     }
-    void loadLogs(selectedId);
-  }, [loadLogs, selectedId]);
+    setNotifications(next);
+  };
 
-  useEffect(() => {
-    if (!follow || !selectedId) return;
-    const timer = window.setInterval(() => {
-      void loadLogs(selectedId);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [follow, loadLogs, selectedId]);
-
-  useEffect(() => {
-    if (follow && logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
-    }
-  }, [follow, logs]);
-
-  useEffect(() => {
-    if (view === 'units' && !selectedUnitKey && units[0]) {
-      setSelectedUnitKey(units[0].key);
-    }
-  }, [selectedUnitKey, units, view]);
-
-  useEffect(() => {
-    if (!selectedUnitKey) {
-      setSelectedUnit(null);
-      return;
-    }
-    let cancelled = false;
-    void backend
-      .getUnit(selectedUnitKey)
-      .then((detail) => {
-        if (!cancelled) setSelectedUnit(detail);
-      })
-      .catch((caught) => {
-        if (!cancelled) setError(errorMessage(caught));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedUnitKey]);
-
-  const visibleTasks = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return tasks;
-    return tasks.filter(
-      (task) =>
-        task.id.includes(needle) ||
-        task.name.toLowerCase().includes(needle) ||
-        task.cwd.toLowerCase().includes(needle) ||
-        commandText(task.command).toLowerCase().includes(needle),
-    );
-  }, [query, tasks]);
+  const toggleSubscription = (id: string): void => {
+    setSubscribed((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const runAction = async (label: string, action: () => Promise<unknown>): Promise<void> => {
     setBusy(true);
@@ -251,7 +282,6 @@ export default function App() {
     try {
       await action();
       await refreshTasks();
-      if (selectedId) await loadLogs(selectedId);
     } catch (caught) {
       setError(`${label}: ${errorMessage(caught)}`);
     } finally {
@@ -259,35 +289,30 @@ export default function App() {
     }
   };
 
-  const ackSelected = async (): Promise<void> => {
-    if (!selectedTask) return;
-    if (!window.confirm(`Acknowledge task ${selectedTask.id}? This deletes its record and logs.`)) return;
-    const id = selectedTask.id;
-    setBusy(true);
-    setError(null);
-    try {
-      await backend.ackTask(id);
-      setSelectedId(null);
-      await refreshTasks();
-    } catch (caught) {
-      setError(`ack: ${errorMessage(caught)}`);
-    } finally {
-      setBusy(false);
-    }
+  const requestConfirm = (state: ConfirmState): void => setConfirm(state);
+
+  const confirmAck = (task: Task): void => {
+    requestConfirm({
+      title: '签收任务',
+      message: `签收「${task.name}」？任务记录和日志会被删除。`,
+      confirmLabel: '签收',
+      action: async () => {
+        await backend.ackTask(task.id);
+        await refreshTasks();
+      },
+    });
   };
 
-  const removeSelected = async (): Promise<void> => {
-    if (!selectedTask) return;
-    if (!window.confirm(`Force remove task ${selectedTask.id} and its logs?`)) return;
-    const id = selectedTask.id;
+  const runConfirm = async (): Promise<void> => {
+    if (!confirm) return;
     setBusy(true);
     setError(null);
     try {
-      await backend.removeTask(id);
-      setSelectedId(null);
-      await refreshTasks();
+      await confirm.action();
+      setConfirm(null);
     } catch (caught) {
-      setError(`remove: ${errorMessage(caught)}`);
+      setError(errorMessage(caught));
+      setConfirm(null);
     } finally {
       setBusy(false);
     }
@@ -295,9 +320,6 @@ export default function App() {
 
   const handleCreated = async (task: Task, attach: boolean): Promise<void> => {
     setShowCreate(false);
-    setCreateUnit(null);
-    setSelectedId(task.id);
-    setView('tasks');
     await refreshTasks();
     if (attach) setTerminalTask(task);
   };
@@ -310,24 +332,35 @@ export default function App() {
   const handleCleared = (): void => {
     setConfig(EMPTY_CONFIG);
     setConnected(false);
-    setInfo(null);
     setTasks([]);
     setUnits([]);
-    setSelectedId(null);
-    setSelectedUnitKey(null);
-    setSelectedUnit(null);
     setTerminalTask(null);
     setEventsStatus('offline');
     setView('settings');
+  };
+
+  const requestClear = (): void => {
+    requestConfirm({
+      title: '清空配置',
+      message: '会删除服务器地址和 Windows Credential Manager 里的 token，并停止事件订阅。',
+      confirmLabel: '清空',
+      action: async () => {
+        await backend.clearConfig();
+        handleCleared();
+      },
+    });
+  };
+
+  const testNotification = (): void => {
+    void backend.notify('Taskify', '测试通知').catch((caught) => setError(errorMessage(caught)));
   };
 
   if (!tauri) {
     return (
       <div className="boot-screen">
         <div>
-          <h1>Taskify Desktop</h1>
-          <p>This UI must run inside the Tauri shell.</p>
-          <code>cd desktop && npm run tauri dev</code>
+          <h1>Taskify</h1>
+          <p>请通过 Tauri 启动客户端。</p>
         </div>
       </div>
     );
@@ -338,352 +371,141 @@ export default function App() {
       <div className="boot-screen">
         <div>
           <h1>Taskify</h1>
-          <p>Loading desktop configuration…</p>
+          <p>正在载入…</p>
         </div>
       </div>
     );
   }
 
-  const connectionLabel = connected
+  const connectionText = connected
     ? eventsStatus === 'connected'
-      ? 'events live'
-      : eventsStatus
-    : 'disconnected';
+      ? '已连接'
+      : eventsStatus === 'connecting'
+        ? '连接中'
+        : '事件断开'
+    : '未连接';
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className="app">
+      <header className="window-header">
         <div className="brand">
-          <div className="brand-mark">T</div>
-          <div>
-            <strong>Taskify</strong>
-            <span>remote tasks</span>
-          </div>
+          <span className="brand-mark">T</span>
+          <span className="brand-name">Taskify</span>
         </div>
-
-        <nav className="nav">
-          <button
-            type="button"
-            className={view === 'tasks' ? 'nav-item active' : 'nav-item'}
-            onClick={() => setView('tasks')}
-          >
-            <span>Tasks</span>
-            <span className="count">{tasks.length}</span>
-          </button>
-          <button
-            type="button"
-            className={view === 'units' ? 'nav-item active' : 'nav-item'}
-            onClick={() => setView('units')}
-          >
-            <span>Units</span>
-            <span className="count">{units.length}</span>
-          </button>
-          <button
-            type="button"
-            className={view === 'settings' ? 'nav-item active' : 'nav-item'}
-            onClick={() => setView('settings')}
-          >
-            <span>Settings</span>
-          </button>
-        </nav>
-
-        <div className="sidebar-foot">
-          <div className={`connection ${connected ? 'connection-online' : ''}`}>
-            <span className="dot" />
-            <span>{connectionLabel}</span>
-          </div>
-          <div className="server-url">{config.serverUrl ?? 'not configured'}</div>
-          <div className="version">v0.1.0</div>
+        <div className={`connection ${connected ? 'online' : ''}`}>
+          <span className="dot" />
+          <span>{connectionText}</span>
         </div>
-      </aside>
+        <div className="header-actions">
+          <button type="button" className="button" onClick={() => setView('tasks')} disabled={view === 'tasks'}>
+            任务
+          </button>
+          <button type="button" className="button" onClick={() => setView('settings')} disabled={view === 'settings'}>
+            设置
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => setShowCreate(true)}
+            disabled={!connected}
+          >
+            新建任务
+          </button>
+        </div>
+      </header>
 
-      <main className="main">
-        <header className="topbar">
-          <div>
-            <h1>{view === 'tasks' ? 'Tasks' : view === 'units' ? 'Units' : 'Settings'}</h1>
-            <p>
-              {view === 'tasks'
-                ? 'Long-running processes on the remote daemon.'
-                : view === 'units'
-                  ? 'Server-side task templates.'
-                  : 'Connection and token storage.'}
-            </p>
+      {error && (
+        <div className="error-banner">
+          <span>{error}</span>
+          <button type="button" className="button button-ghost" onClick={() => setError(null)}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      {view === 'tasks' ? (
+        <main className="task-page">
+          <div className="list-head">
+            <h1>任务</h1>
+            <span>{tasks.length}</span>
           </div>
-          <div className="topbar-actions">
-            <button type="button" className="button" onClick={() => void refreshTasks()} disabled={!connected}>
-              Refresh
-            </button>
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => {
-                setCreateUnit(null);
-                setShowCreate(true);
-              }}
-              disabled={!connected}
-            >
-              New task
-            </button>
-          </div>
-        </header>
 
-        {error && (
-          <div className="error-banner">
-            <span>{error}</span>
-            <button type="button" className="button button-ghost" onClick={() => setError(null)}>
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {view === 'settings' && (
-          <Settings
-            config={config}
-            info={info}
-            onSaved={handleConfigSaved}
-            onCleared={handleCleared}
-          />
-        )}
-
-        {view === 'tasks' && (
-          <div className="tasks-layout">
-            <section className="task-list-panel">
-              <div className="toolbar">
-                <input
-                  className="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Filter by id, name, cwd or command"
-                />
-                <span className="muted">{visibleTasks.length} tasks</span>
+          <div className="task-list">
+            {tasks.length === 0 && (
+              <div className="empty">
+                <strong>没有任务</strong>
+                <span>{connected ? '点「新建任务」开始。' : '先在设置里连接服务器。'}</span>
               </div>
-              <div className="task-list">
-                {visibleTasks.length === 0 && (
-                  <div className="empty">
-                    <strong>No tasks</strong>
-                    <span>{connected ? 'Create one to get started.' : 'Connect to the daemon first.'}</span>
-                  </div>
-                )}
-                {visibleTasks.map((task) => (
+            )}
+
+            {tasks.map((task) => (
+              <div className="task-row" key={task.id}>
+                <span className={`task-status-dot status-${task.status}`} />
+                <div className="task-main">
+                  <span className="task-name">{truncate(task.name, 90)}</span>
+                  <span className="task-meta">
+                    #{task.id} · {formatRelative(task.updatedAt)}
+                  </span>
+                </div>
+                <span className={`status-pill status-${task.status}`}>{statusText(task.status)}</span>
+                <div className="task-actions">
                   <button
                     type="button"
-                    key={task.id}
-                    className={task.id === selectedId ? 'task-row selected' : 'task-row'}
-                    onClick={() => setSelectedId(task.id)}
+                    className={subscribed.has(task.id) ? 'icon-button bell active' : 'icon-button bell'}
+                    title={subscribed.has(task.id) ? '取消订阅通知' : '订阅任务通知'}
+                    onClick={() => toggleSubscription(task.id)}
                   >
-                    <span className="task-id">#{task.id}</span>
-                    <span className="task-copy">
-                      <strong>{task.name}</strong>
-                      <span>{truncate(commandText(task.command), 90)}</span>
-                    </span>
-                    <span className={statusClass(task.status)}>{statusLabel(task.status)}</span>
-                    <span className="task-time">{formatRelative(task.updatedAt)}</span>
+                    <BellIcon filled={subscribed.has(task.id)} />
                   </button>
-                ))}
-              </div>
-            </section>
-
-            <section className="detail-panel">
-              {!selectedTask ? (
-                <div className="empty detail-empty">
-                  <strong>Select a task</strong>
-                  <span>Logs and controls appear here.</span>
-                </div>
-              ) : (
-                <>
-                  <div className="detail-head">
-                    <div>
-                      <div className="detail-kicker">#{selectedTask.id}</div>
-                      <h2>{selectedTask.name}</h2>
-                      <div className="detail-sub">
-                        <span className={statusClass(selectedTask.status)}>{statusLabel(selectedTask.status)}</span>
-                        {selectedTask.state && <span className="state">{selectedTask.state}</span>}
-                        <span className="muted">{formatRelative(selectedTask.updatedAt)}</span>
-                      </div>
-                    </div>
-                    <div className="detail-actions">
-                      {selectedTask.status === 'running' && (
-                        <>
-                          <button type="button" className="button button-primary" onClick={() => setTerminalTask(selectedTask)}>
-                            Attach
-                          </button>
-                          <button
-                            type="button"
-                            className="button"
-                            onClick={() => void runAction('stop', () => backend.stopTask(selectedTask.id))}
-                            disabled={busy}
-                          >
-                            Stop
-                          </button>
-                          <button
-                            type="button"
-                            className="button button-danger"
-                            onClick={() => void runAction('kill', () => backend.killTask(selectedTask.id))}
-                            disabled={busy}
-                          >
-                            Kill
-                          </button>
-                        </>
-                      )}
-                      {isTerminalStatus(selectedTask.status) && (
-                        <button type="button" className="button" onClick={() => void ackSelected()} disabled={busy}>
-                          Ack
-                        </button>
-                      )}
-                      <button type="button" className="button button-danger" onClick={() => void removeSelected()} disabled={busy}>
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-
-                  {selectedTask.message && <div className="task-message">{selectedTask.message}</div>}
-                  {selectedTask.progress !== null && (
-                    <div className="progress">
-                      <span style={{ width: `${Math.max(0, Math.min(100, selectedTask.progress))}%` }} />
-                    </div>
-                  )}
-
-                  <div className="meta-grid">
-                    <div><span>Mode</span><strong>{selectedTask.mode}</strong></div>
-                    <div><span>PID</span><strong>{selectedTask.pid ?? '-'}</strong></div>
-                    <div><span>Exit</span><strong>{selectedTask.exitCode ?? '-'}</strong></div>
-                    <div><span>Signal</span><strong>{selectedTask.signal ?? '-'}</strong></div>
-                    <div><span>Timeout</span><strong>{formatDuration(selectedTask.timeoutMs)}</strong></div>
-                    <div><span>Started</span><strong>{formatDate(selectedTask.startedAt)}</strong></div>
-                    <div><span>Ended</span><strong>{formatDate(selectedTask.endedAt)}</strong></div>
-                    <div><span>Created</span><strong>{formatDate(selectedTask.createdAt)}</strong></div>
-                  </div>
-
-                  <div className="command-block">
-                    <span>Command</span>
-                    <code>{commandText(selectedTask.command)}</code>
-                    <span>cwd</span>
-                    <code>{selectedTask.cwd}</code>
-                  </div>
-
-                  <div className="logs-head">
-                    <strong>Logs</strong>
-                    <div>
-                      <button
-                        type="button"
-                        className={follow ? 'button button-small active' : 'button button-small'}
-                        onClick={() => setFollow((value) => !value)}
-                      >
-                        Follow
+                  {task.status === 'running' && (
+                    <>
+                      <button type="button" className="button button-small" onClick={() => setTerminalTask(task)}>
+                        终端
                       </button>
                       <button
                         type="button"
                         className="button button-small"
-                        onClick={() => void loadLogs(selectedTask.id)}
+                        onClick={() => void runAction('停止', () => backend.stopTask(task.id))}
+                        disabled={busy}
                       >
-                        Reload
+                        停止
                       </button>
-                    </div>
-                  </div>
-                  <pre className="logs" ref={logRef}>
-                    {logs || 'No output yet.'}
-                  </pre>
-                </>
-              )}
-            </section>
-          </div>
-        )}
-
-        {view === 'units' && (
-          <div className="tasks-layout">
-            <section className="task-list-panel">
-              <div className="toolbar">
-                <span className="muted">{units.length} server units</span>
-                <button type="button" className="button button-small" onClick={() => void refreshUnits()}>
-                  Refresh
-                </button>
-              </div>
-              <div className="task-list">
-                {units.length === 0 && (
-                  <div className="empty">
-                    <strong>No units</strong>
-                    <span>Add a unit under ~/.taskify/units on the daemon host.</span>
-                  </div>
-                )}
-                {units.map((unit) => (
-                  <button
-                    type="button"
-                    key={unit.key}
-                    className={unit.key === selectedUnitKey ? 'task-row selected' : 'task-row'}
-                    onClick={() => setSelectedUnitKey(unit.key)}
-                  >
-                    <span className="task-id unit-key">{unit.key}</span>
-                    <span className="task-copy">
-                      <strong>{unit.name}</strong>
-                      <span>{unit.description ?? unit.source}</span>
-                    </span>
-                    <span className="unit-timeout">{timeoutLabel(unit.timeout)}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section className="detail-panel">
-              {!selectedUnit ? (
-                <div className="empty detail-empty">
-                  <strong>Select a unit</strong>
-                  <span>Inspect its command and run it.</span>
+                    </>
+                  )}
+                  {task.status !== 'running' && (
+                    <button
+                      type="button"
+                      className="button button-small"
+                      onClick={() => confirmAck(task)}
+                      disabled={busy}
+                    >
+                      签收
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <>
-                  <div className="detail-head">
-                    <div>
-                      <div className="detail-kicker">{selectedUnit.key}</div>
-                      <h2>{selectedUnit.name}</h2>
-                      <div className="detail-sub">
-                        <span className="muted">{selectedUnit.description ?? 'No description'}</span>
-                      </div>
-                    </div>
-                    <div className="detail-actions">
-                      <button
-                        type="button"
-                        className="button button-primary"
-                        onClick={() => {
-                          setCreateUnit(selectedUnit.key);
-                          setShowCreate(true);
-                        }}
-                      >
-                        Run unit
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="meta-grid">
-                    <div><span>Timeout</span><strong>{formatDuration(selectedUnit.timeoutMs)}</strong></div>
-                    <div><span>Shell</span><strong>{String(selectedUnit.shell)}</strong></div>
-                    <div><span>Source</span><strong>{selectedUnit.source}</strong></div>
-                  </div>
-
-                  <div className="command-block">
-                    <span>Command</span>
-                    <code>{commandText(selectedUnit.command)}</code>
-                    <span>cwd</span>
-                    <code>{selectedUnit.cwd}</code>
-                  </div>
-
-                  <div className="logs-head"><strong>Raw definition</strong></div>
-                  <pre className="logs">
-                    {JSON.stringify(selectedUnit.manifest, null, 2)}
-                  </pre>
-                </>
-              )}
-            </section>
+              </div>
+            ))}
           </div>
-        )}
-      </main>
+        </main>
+      ) : (
+        <main className="settings-page">
+          <Settings
+            config={config}
+            notifications={notifications}
+            onSaved={handleConfigSaved}
+            onRequestClear={requestClear}
+            onNotificationsChange={updateNotifications}
+            onTestNotification={testNotification}
+            onBack={() => setView('tasks')}
+          />
+        </main>
+      )}
 
       {showCreate && (
         <CreateTaskModal
           units={units}
-          initialUnit={createUnit}
-          onClose={() => {
-            setShowCreate(false);
-            setCreateUnit(null);
-          }}
+          initialUnit={null}
+          onClose={() => setShowCreate(false)}
           onCreated={(task, attach) => void handleCreated(task, attach)}
         />
       )}
@@ -694,6 +516,17 @@ export default function App() {
           taskName={terminalTask.name}
           readOnly={false}
           onClose={() => setTerminalTask(null)}
+        />
+      )}
+
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          message={confirm.message}
+          confirmLabel={confirm.confirmLabel}
+          busy={busy}
+          onConfirm={() => void runConfirm()}
+          onCancel={() => setConfirm(null)}
         />
       )}
     </div>

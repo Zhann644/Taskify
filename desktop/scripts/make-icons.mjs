@@ -110,7 +110,50 @@ function makeIco(png, size) {
   return Buffer.concat([header, entry, png]);
 }
 
+function makeTrayPng(size) {
+  const stride = size * 4 + 1;
+  const raw = Buffer.alloc(stride * size);
+  for (let y = 0; y < size; y += 1) {
+    raw[y * stride] = 0;
+    for (let x = 0; x < size; x += 1) {
+      const offset = y * stride + 1 + x * 4;
+      raw[offset + 3] = 0;
+      const barWidth = Math.max(2, Math.round(size * 0.11));
+      const top = Math.round(size * 0.22);
+      const bottom = Math.round(size * 0.78);
+      const left = Math.round(size * 0.22);
+      const right = Math.round(size * 0.78);
+      const horizontal = y >= top && y < top + barWidth && x >= left && x <= right;
+      const vertical =
+        x >= Math.round(size * 0.44) &&
+        x < Math.round(size * 0.44) + barWidth &&
+        y >= top &&
+        y <= bottom;
+      if (horizontal || vertical) {
+        raw[offset] = 0;
+        raw[offset + 1] = 0;
+        raw[offset + 2] = 0;
+        raw[offset + 3] = 255;
+      }
+    }
+  }
+
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header[8] = 8;
+  header[9] = 6;
+
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 writeFileSync(join(iconsDir, '32x32.png'), makePng(32));
 writeFileSync(join(iconsDir, '128x128.png'), makePng(128));
 writeFileSync(join(iconsDir, 'icon.ico'), makeIco(makePng(256), 256));
+writeFileSync(join(iconsDir, 'tray-icon.png'), makeTrayPng(32));
 console.log('icons written');

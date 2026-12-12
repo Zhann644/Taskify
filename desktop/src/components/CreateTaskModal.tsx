@@ -39,8 +39,8 @@ export function CreateTaskModal({ units, initialUnit, onClose, onCreated }: Crea
       .then((detail) => {
         if (cancelled) return;
         setUnit(detail);
-        setName(detail.name);
-        setCwd(detail.cwd);
+        setName(detail.manifest.name ?? '');
+        setCwd(detail.cwd ?? '');
         setTimeoutValue(detail.timeoutMs ? formatDuration(detail.timeoutMs) : '');
       })
       .catch((caught) => {
@@ -70,11 +70,13 @@ export function CreateTaskModal({ units, initialUnit, onClose, onCreated }: Crea
           throw new Error('this unit uses a shell-string command; put arguments in unit.json');
         }
         const timeoutMs = parseDuration(timeout) ?? unit.timeoutMs ?? undefined;
+        const cwdValue = cwd.trim() || unit.cwd || undefined;
+        const nameValue = name.trim() || unit.manifest.name || undefined;
         request = {
           command: [...unit.command, ...argsList],
           shell: unit.shell,
-          cwd: cwd.trim() || unit.cwd,
-          name: name.trim() || unit.name,
+          ...(cwdValue ? { cwd: cwdValue } : {}),
+          ...(nameValue ? { name: nameValue } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(unit.manifest.env ? { env: unit.manifest.env } : {}),
           ...(unit.manifest.cols !== undefined ? { cols: unit.manifest.cols } : {}),
@@ -155,7 +157,7 @@ export function CreateTaskModal({ units, initialUnit, onClose, onCreated }: Crea
         {unit && mode === 'unit' && (
           <div className="unit-preview">
             <div><span>Command</span><code>{unit.command.join(' ')}</code></div>
-            <div><span>Server cwd</span><code>{unit.cwd}</code></div>
+            <div><span>Server cwd</span><code>{unit.cwd ?? '服务器默认目录'}</code></div>
             <div><span>Timeout</span><code>{formatDuration(unit.timeoutMs)}</code></div>
           </div>
         )}
@@ -166,7 +168,7 @@ export function CreateTaskModal({ units, initialUnit, onClose, onCreated }: Crea
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder={mode === 'unit' ? unit?.name ?? 'unit name' : 'optional task name'}
+              placeholder={mode === 'unit' ? unit?.manifest.name ?? '留空则按命令生成' : '留空则按命令生成'}
             />
           </label>
           <label className="field">
@@ -211,7 +213,7 @@ export function CreateTaskModal({ units, initialUnit, onClose, onCreated }: Crea
           <input
             value={cwd}
             onChange={(event) => setCwd(event.target.value)}
-            placeholder={mode === 'unit' ? unit?.cwd ?? '' : 'optional; daemon default'}
+            placeholder={mode === 'unit' ? unit?.cwd ?? '留空使用服务器默认目录' : '留空使用服务器默认目录'}
             spellCheck={false}
           />
           <small>This is a Linux path on the daemon host.</small>
