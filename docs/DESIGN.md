@@ -1,6 +1,6 @@
 # Taskify 设计文档
 
-> 状态：v0.3（M1 已实现；M2 attach/detach WebSocket 与 raw mode 已实现，真实终端/PTY 交互验收进行中）
+> 状态：v0.4（M1 已实现；M2 attach/detach 已完成 Arch 真机验收：raw mode、Ctrl-]、sudo 交互）
 > 日期：2026-12-12
 > 定位：**远程任务托管** —— 一个常驻服务托管长时间运行的命令，CLI 作为客户端提交、观测、介入和退出。
 
@@ -35,7 +35,7 @@ Taskify 把「命令的执行」从「你的终端」里拆出来：
 # 远程机器上跑开发服务器，不占终端
 taskify run --name dev:web --cwd /srv/app -- npm run dev:web
 
-# 升级 tailscale：apt 需要 TTY，SSH 掉线也不会假死
+# 升级 tailscale：apt 需要 TTY，SSH 掉线也不会假死（Arch 对应 sudo pacman -Syu）
 taskify run --name ts-upgrade -- sudo apt-get install -y tailscale
 
 # 随时介入
@@ -126,7 +126,7 @@ taskify --server prod attach 42
 当前开发沙箱内 `/dev/pts/ptmx` 权限受限（`forkpty(3) failed`，`script` 也报 Permission denied），**本机无法真实创建 PTY**。这带来两个约束：
 
 - 开发/测试默认走 **pipe backend**，PTY 相关集成测试通过能力探测自动跳过；
-- 真实 PTY 行为（交互式 apt、resize、Ctrl-C 信号组）需在普通 Linux 主机上做一次手工验收。
+- 真实 PTY 行为（交互式 sudo、resize、Ctrl-C 信号组）已在普通 Linux 主机（Arch）完成 attach/sudo 验收；Ctrl-C 与进程组终止可继续补测。
 
 代码层不因此降级：`pty` backend 是默认首选项，运行期 spawn 失败才回退 pipe。
 
@@ -207,21 +207,20 @@ v2 方案：每个任务拆出一个独立的 session supervisor 进程持有 PT
 
 | 变量 | 用途 |
 | --- | --- |
-| `TASKIFY_TASK_ID` | 当前任务 ID |
+| `TASKIFY` | 任务 ID，同时作为类似 `TMUX` 的存在性标记；bash/子 shell 会继承 |
+| `TASKIFY_TASK_ID` | 当前任务 ID（显式命名，与 `TASKIFY` 同值） |
 | `TASKIFY_TASK_TOKEN` | **任务级** token，只能更新/读取自己（不能 ls/kill/attach 其他任务） |
 | `TASKIFY_API_URL` | 服务端本地 API 地址，默认 `http://127.0.0.1:<port>` |
 
 循环里使用：
 
 ```bash
-while true; do
-  processed=$(wc -l < queue.txt)
-  taskify update --state polling --progress "$processed" --message "已处理 $processed 条"
-  sleep 5
-done
+if [ -n "${TASKIFY:-}" ]; then
+  taskify update --state polling --progress 60
+fi
 ```
 
-- 任务不传 `taskId` 时，`taskify update` 自动读取上述三个环境变量，使用任务级 token 上报；
+- 任务不传 `taskId` 时，`taskify update` 自动读取注入的环境变量，使用任务级 token 上报；
 - 管理员也可以 `taskify update 42 --state ...`（走普通客户端配置）；
 - 任务**不能**把自己的 `status` 改成 `exited`，生命周期以进程退出为准；
 - 速率限制：每任务约 20 次/秒，超出返回 `429`；`data` 超过 8 KiB 返回 `400`。
@@ -308,7 +307,7 @@ taskify
 
 ### 6.2 HTTP API
 
-任务 ID 为递增数字（`1`、`2`、`42`），`nextId` 持久化在 `state.json`，删除任务不会复用；历史 `t_xxxxxx` 继续接受，保证旧数据可访问。数字 ID 便于人工输入，但不作为秘密，访问仍依赖 token。
+任务 ID 为递增数字（`1`、`2`、`42`），`nextId` 持久化在 `state.json`，删除任务不会复用；历史 `t_xxxxxx` 继续接受，保证旧数据可访问。不复用是为了避免旧脚本、日志引用、SSE 事件过滤把新任务误当成已签收的旧任务；计数器单调增长的成本只是一个整数。数字 ID 便于人工输入，但不作为秘密，访问仍依赖 token。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -669,7 +668,7 @@ tests/
 ## 12. 里程碑
 
 - **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
-- **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（attach/detach、回放、resize、read-only、多客户端已实现；真实终端 raw mode 与 PTY 交互验收待做）
+- **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（attach/detach、回放、resize、read-only、多客户端已实现；Arch 真机完成 raw mode、Ctrl-]、sudo 交互验收）
 - **M3 远程**：TLS、`serve --daemon`、systemd 模板、`doctor`、webhook sink。（`doctor` 已实现，其余待做）
 - **M4 加固**：超时、并发限制、错误码统一、e2e、PTY 真机验收；v2 再评估 supervisor 保活。
 
@@ -695,7 +694,7 @@ tests/
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，40 个用例通过（单元 + 进程内 API/WebSocket 集成）
+- 测试：vitest 5.1.2，41 个用例通过（单元 + 进程内 API/WebSocket 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 
@@ -711,6 +710,8 @@ tests/
 - SSE 实时事件、`Last-Event-ID` 回放、新连接缓冲回放；
 - 已结束任务默认保留、`ls` 可见、`logs` 可查；`ack` 签收后任务与日志删除；运行中任务拒绝签收；
 - attach WebSocket 回放、实时广播、二进制输入、resize、read-only、detach 不杀任务；
+- attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收；
+- `TASKIFY=<id>` 环境标记与 `TASKIFY_TASK_ID` 注入；
 - stop 的 SIGTERM→SIGKILL 升级、timeout、rm、token --save、down。
 
-待做：真实终端 raw mode/PTY 交互验收、TLS、`serve --daemon`、webhook/桌面桥 sink。
+待做：TLS、`serve --daemon`、webhook/桌面桥 sink、真实 PTY 冒烟测试。

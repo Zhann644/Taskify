@@ -2,7 +2,7 @@
 
 远程任务托管 CLI：把长时间运行的命令交给常驻服务持有的会话，不占用当前控制台；SSH 断线不中断，任务运行中可以上报状态，客户端可以订阅状态变更。
 
-当前进度：M1 + attach/detach 已实现；真实终端 raw mode 与 PTY 交互验收进行中。
+当前进度：M1 + attach/detach 已实现，并完成 Arch Linux 真机验收（raw mode、Ctrl-]、sudo 交互）。
 
 ## 快速开始
 
@@ -44,8 +44,9 @@ taskify --help
 - **多个参数按 argv 直接执行**，不经过 shell：
   ```bash
   taskify run npm run dev:web
-  taskify run -- sudo apt update
+  taskify run -- sudo pacman -Syu
   ```
+  （示例按 Arch Linux；Debian/Ubuntu 把 `pacman -Syu` 换成 `apt update`）
 - 多参数但需要 shell 语义时加 `--shell`：
   ```bash
   taskify run --shell echo one '&&' echo two
@@ -67,16 +68,28 @@ taskify ack 42
 ```
 
 - ID 计数器持久化在 `state.json` 的 `nextId`，删除任务不会复用 ID。
+  - 已签收的 ID 若分给新任务，旧脚本、日志引用、SSE 事件过滤会指向错误任务；计数器单调增长，成本只是一个整数。
 - 历史 `t_xxxxxx` 格式的任务继续兼容，仍可用原 ID 访问。
 - 数字 ID 不是秘密，API 访问仍然依赖 token。
 
 ## 任务自更新 + 事件订阅
 
-任务进程会收到三个环境变量：
+任务进程会收到四个环境变量：
 
+- `TASKIFY=<id>`：类似 `TMUX` 的存在性标记，值就是任务 ID；存在即表示当前进程在 taskify 任务内
 - `TASKIFY_TASK_ID`
 - `TASKIFY_TASK_TOKEN`（只能更新/读取自己的任务）
 - `TASKIFY_API_URL`
+
+bash 作为任务进程或之后启动的子 shell 都会继承这些变量；嵌套 `taskify run` 会被重写为新任务的 ID。脚本里可以这样判断：
+
+```bash
+if [ -n "${TASKIFY:-}" ]; then
+  taskify update --state working --message "inside task $TASKIFY"
+fi
+```
+
+`taskify update` 在任务内会自动读取这些变量，通常不需要手动判断。
 
 循环进程可以在不退出、不占用控制台的情况下上报阶段：
 
@@ -141,6 +154,7 @@ taskify attach 42              # 接管终端；Ctrl-] detach，任务继续
 taskify attach 42 --read-only  # 只旁听，不发送输入/resize
 taskify attach 42 --tail 131072  # 回放最后 128 KiB
 taskify run --attach 'npm run dev'  # 提交后立即接管
+taskify run --attach 'sudo -S pacman -Syu'  # Arch 交互式 sudo
 ```
 
 - WebSocket 先回放输出环形缓冲（默认 64 KiB，`--tail` 可调），再切实时流。
@@ -203,7 +217,7 @@ npm test
 npm run build
 ```
 
-当前测试：40 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议，以及进程内 HTTP/SSE 集成。
+当前测试：41 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

@@ -177,6 +177,23 @@ describe('taskify HTTP API', () => {
     expect(done.message).toContain('timed out');
   });
 
+  it('injects TASKIFY marker with the task id', async () => {
+    const task = await client.createTask({
+      name: 'taskify-marker',
+      command: ['sh', '-c', 'echo "TASKIFY=$TASKIFY ID=$TASKIFY_TASK_ID"; test "$TASKIFY" = "$TASKIFY_TASK_ID"'],
+    });
+
+    const done = await waitFor(() => client.getTask(task.id), (value) => value.status !== 'running');
+    expect(done.status).toBe('exited');
+    expect(done.exitCode).toBe(0);
+
+    const log = await waitFor(
+      () => client.getLogs(task.id, { tail: 64 * 1024 }),
+      (value) => value.data.toString().includes(`TASKIFY=${task.id} ID=${task.id}`),
+    );
+    expect(log.data.toString()).toContain(`TASKIFY=${task.id} ID=${task.id}`);
+  });
+
   it('sends enter as LF for pipe backend input', async () => {
     const task = await client.createTask({
       name: 'pipe-input',

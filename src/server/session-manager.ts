@@ -151,6 +151,8 @@ export class SessionManager {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...normalized.env,
+      // 类似 TMUX：存在即表示当前进程在 taskify 任务内，值就是任务 ID。
+      TASKIFY: id,
       [TASK_ID_ENV]: id,
       [TASK_TOKEN_ENV]: taskSecret,
       [API_URL_ENV]: this.apiUrl,
