@@ -315,7 +315,10 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 - CLI `unit list/show` 走 API；`run --unit` 拉取定义后应用 CLI 覆盖项并创建任务。
 - `command` 为字符串时默认 shell；数组默认 argv；省略时用 `./run.sh`。
 - `command` 数组支持运行后追加参数：`taskify run --unit git-push-retry -- origin main`。
-- `cwd` 相对 unit 目录解析；省略时默认 unit 所在目录。
+- `cwd` 相对 unit 目录解析；省略时使用普通 `run` 的默认目录（daemon 当前目录），不强制切到 unit 目录。
+- `name` 省略时使用普通 `run` 的命令派生名称，不强制使用 unit key。
+- `timeout` 省略时使用普通 `run` 的默认值（不超时）。
+- 其他未填写字段都不覆盖普通 run 的默认参数；unit 只是参数补丁。
 - CLI 参数覆盖 unit 字段；`unit.json` 未知字段报错。
 - 内置示例 `git-push-retry` 安装在本机 `~/.taskify/units`：6h 超时、30s→300s 指数退避、任务内更新 state，修复了原脚本 `[ -n TASKIFY ]` 永远为真的问题。
 
@@ -324,11 +327,14 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 `desktop/` 是 Tauri 2 + React + xterm.js 客户端：
 
 - Rust 侧统一持有 HTTP、SSE、WebSocket 连接；token 存 Windows Credential Manager，不返回给前端。
-- 前端只通过 Tauri commands 拿任务/unit/日志，通过事件接收 SSE 和 attach 输出。
-- 任务列表、新建、logs follow、attach 终端、stop/kill/ack/remove、units、Settings。
+- 只保留两个页面：黑白灰任务列表 + 设置；不展示 cwd/command 等详细信息。
+- 新建任务/运行 unit、attach 终端、stop、ack；签收/清空使用自定义确认框。
+- 托盘：透明底黑色图标，左键任务列表，右键任务列表/设置/开机自启/退出；关闭窗口隐藏到托盘。
+- 开机自启默认关闭，仅托盘菜单勾选；自启时带 `--hidden`。
+- 任务状态通知：状态、范围（全部/仅订阅）和单任务铃铛控制；静音 Windows toast。
 - SSE 断线重连带 `Last-Event-ID`；5s 轮询兜底。
-- GitHub Actions `windows-latest` + `tauri-apps/tauri-action` 构建 MSI/NSIS。
-- 还没有托盘/toast/开机启动/自动更新；下一阶段补。
+- GitHub Actions `windows-latest` 直接 `npm run tauri build` 构建 MSI/NSIS。
+- 还没有自动更新、日志/详情页、unit 编辑 UI。
 
 ---
 

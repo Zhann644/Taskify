@@ -86,17 +86,18 @@ taskify run --unit git-push-retry -- origin main   # 额外参数 append 给命�
 
 | 字段 | 说明 |
 | --- | --- |
-| `name` | 任务显示名，默认 unit 名 |
+| `name` | 任务显示名；不写时按普通 `run` 从命令生成，写了才覆盖 |
 | `description` | `unit list` 展示用 |
 | `command` | shell 字符串或 argv 数组；省略时用 `./run.sh` |
-| `cwd` | 相对 unit 目录解析；默认 unit 所在目录 |
+| `cwd` | 相对 unit 目录解析；省略时用普通 `run` 的默认目录（daemon 当前目录） |
 | `env` | 额外环境变量 |
 | `shell` | 是否强制 shell |
-| `timeout` | `30s`/`10m`/`6h`，数字表示毫秒 |
+| `timeout` | `30s`/`10m`/`6h`，数字表示毫秒；省略则用普通 run 的默认（不超时） |
 | `cols` / `rows` | PTY 尺寸 |
 | `backend` | `auto` / `pty` / `pipe` |
 | `attach` | 创建后立即 attach |
 
+- unit 是普通 `run` 的参数补丁：**没有写的字段不覆盖普通 run 默认值**
 - CLI 参数覆盖 unit：`--name`、`--cwd`、`--timeout`、`--env`、`--backend`、`--cols`、`--rows`、`--attach`
 - 数组 command 会 append 额外参数；shell 字符串 command 不允许追加参数，避免注入歧义
 - `unit list/show` 需要能连上 server 并携带 token；unit 文件只在 daemon 主机上
@@ -270,15 +271,36 @@ taskify --server prod ls
 
 ## Windows 客户端
 
-源码在 [desktop/](desktop/)，Tauri 2 + React + xterm.js：
+源码在 [desktop/](desktop/)，Tauri 2 + React + xterm.js。
+
+界面只有两个页面：
+
+- **任务列表**：状态、任务名、时间、终端/停止/签收、单任务通知铃铛
+- **设置**：服务器 URL、token、任务通知订阅
+
+托盘：
+
+- 透明底黑色图标
+- 左键打开任务列表，右键菜单打开设置/任务列表/开机自启/退出
+- 关闭窗口只是隐藏到托盘；退出走托盘菜单
+- 默认**不**开机自启，托盘菜单里可选开启
+
+通知：
+
+- `task.started` / `task.exited` 状态变化触发
+- 可控制状态、范围（全部任务 / 仅订阅任务）
+- 每个任务行有独立订阅铃铛
+- 静音 Windows 系统通知，无提示音、无应用内弹窗
+
+其他：
 
 - Rust 侧负责 HTTP / SSE / WebSocket，admin token 存 Windows Credential Manager，不进入 webview
-- 任务列表、新建、日志、attach 终端、unit 列表/运行、stop/kill/ack/remove
-- Settings 里填 Tailscale URL + token
+- 新建任务时可直接选 server-side unit；不再单独做 unit 页面
+- 签收/清空配置使用自定义确认框，不用浏览器 `confirm`
 
 构建：
 
-- GitHub Actions：`.github/workflows/windows-client.yml`，`windows-latest` 产出 MSI + NSIS，artifact 名 `taskify-windows`；首次构建已通过
+- GitHub Actions：`.github/workflows/windows-client.yml`，`windows-latest` 产出 MSI + NSIS，artifact 名 `taskify-windows`
 - 本地（Windows）：Node 22+、Rust、VS Build Tools C++、WebView2，然后 `cd desktop && npm install && npm run tauri build`
 - Tauri 不能从 Linux 交叉编译到 Windows，所以本地 Linux 只用于前端构建和开发
 

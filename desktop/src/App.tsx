@@ -152,8 +152,8 @@ export default function App() {
       const info = await backend.serverInfo();
       baselineSeqRef.current = info.eventSeq;
       maxSeqRef.current = Math.max(maxSeqRef.current, info.eventSeq);
-      await backend.startEvents();
       await Promise.all([refreshTasks(), refreshUnits()]);
+      await backend.startEvents();
       setConnected(true);
       setView('tasks');
     } catch (caught) {

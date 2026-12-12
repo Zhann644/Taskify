@@ -14,9 +14,8 @@
 - M1 已实现：daemon/CLI、PTY/pipe 会话、日志保留、数字任务 ID、`ack` 签收、任务自更新、SSE 事件与回放、任务 token、systemd reload。
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
-- Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；本机 `git-push-retry` 共享给所有客户端。
-- Windows 客户端排期：Tauri 2 + Rust 侧 HTTP/SSE/WS，token 存 Credential Manager；GitHub Actions `windows-latest` 构建 MSI/NSIS。
-- Windows 客户端初版已落地：Tauri 2 + React + xterm.js、Rust 侧 HTTP/SSE/WS、token 存 Windows Credential Manager、任务/日志/attach/units、GitHub Actions Windows 构建 workflow；首次 Actions 构建通过并产出 `taskify-windows` artifact。
+- Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；未填字段遵循普通 run 默认（cwd/name/timeout 不强制覆盖）。
+- Windows 客户端：黑白灰任务列表 + 设置、托盘/关闭到托盘、可选开机自启、静音系统通知（按状态/范围/单任务订阅）、自定义确认框；Actions 构建通过。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
 - 测试：50 个用例通过（单元 + 进程内 API/WebSocket 集成）。
@@ -49,14 +48,17 @@
 
 - [x] Tauri 2 + React + Vite + xterm.js 脚手架。
 - [x] Rust 侧 HTTP/SSE/WebSocket；token 存 Windows Credential Manager，不进前端。
-- [x] 任务列表、新建、logs follow、attach、ack、stop/kill/remove、unit 列表/运行、Settings。
+- [x] 简化界面：黑白灰任务列表 + 设置；新建、attach、stop、ack、unit（在新建弹窗里）。
+- [x] 自定义签收/清空确认框，移除浏览器 `confirm`。
 - [x] SSE 自动重连与 `Last-Event-ID`、轮询兜底。
-- [x] GitHub Actions `windows-latest` + `tauri-apps/tauri-action`，产出 MSI/NSIS。
-- [x] 第一次 Actions 构建验证：Windows runner 编译、MSI/NSIS 打包、artifact 上传通过。
-- [ ] 在 Windows 10/11 真机安装 MSI/NSIS，验证 WebView2、token、attach、Tailscale 连接。
-- [ ] 托盘常驻、Windows toast、开机启动、自动更新。
+- [x] 托盘：透明底黑图标、左键列表、右键列表/设置/开机自启/退出；关闭隐藏到托盘。
+- [x] 可选开机自启（默认关闭），托盘菜单勾选；自启带 `--hidden`。
+- [x] 静音 Windows 系统通知 + 状态/范围/单任务订阅控制。
+- [x] GitHub Actions `windows-latest` 构建 MSI/NSIS，artifact 上传通过。
+- [ ] 在 Windows 10/11 真机安装 MSI/NSIS，验证 WebView2、token、attach、Tailscale 连接、托盘和通知。
+- [ ] 自动更新。
 - [ ] unit 编辑 UI、任务搜索增强。
-- [ ] WebView2 说明与安装器验收（Win10/11）。
+- [ ] 通知在 Windows 真机的 AppUserModelID 行为验收。
 
 ## P2：值得排期
 
@@ -110,6 +112,8 @@
 - [x] attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收。
 - [x] send `--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`、pty/pipe 换行区分。
 - [x] Unit：server 端 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；`git-push-retry` 共享给所有客户端。
+- [x] Unit 未填字段遵循普通 run 默认：cwd/name/timeout 不强制覆盖。
+- [x] Windows 客户端：简化列表/设置、托盘、可选自启、静音通知订阅、自定义确认框。
 - [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
 - [x] systemd unit 改为 `After=network.target`，移除 `network-online.target` 等待。

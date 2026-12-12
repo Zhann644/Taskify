@@ -4,12 +4,14 @@ Windows desktop client for Taskify, built with Tauri 2 + React + xterm.js.
 
 ## What it does
 
-- Task list with status, state, cwd, command and logs
-- Create tasks on the remote daemon (server Linux path)
+- Monochrome task list: name, status, time, terminal/stop/ack
+- Create tasks or run server-side units
 - Attach to a running PTY in an xterm.js terminal
-- Server-side units: list, inspect and run
-- Stop / kill / ack / remove
-- SSE event updates with a polling fallback
+- Tray icon: open list/settings, optional autostart, quit
+- Close window to tray instead of quitting
+- Silent Windows toast notifications for task status changes
+- Notification control: all tasks vs subscribed only, status checkboxes, per-task bell
+- Custom confirm dialog for ack/clear (no browser `confirm`)
 - Server URL + admin token stored in Windows Credential Manager
 
 The Rust side owns the HTTP, SSE and WebSocket connections. The webview never receives the token.
@@ -56,9 +58,29 @@ Workflow: `.github/workflows/windows-client.yml`
 - Runs on `windows-latest`
 - Builds MSI + NSIS
 - Uploads the `taskify-windows` artifact
-- First build passed on GitHub Actions (artifact available from the workflow run)
+- Surfaces compile errors as run annotations and uploads the build log on failure
 
 Push a change under `desktop/` or run the workflow manually.
+
+## Tray and startup
+
+- Normal launch shows the window.
+- Closing the window hides it to the tray; use tray → 退出 to quit.
+- Tray left click: task list.
+- Tray right click: 任务列表 / 设置 / 开机自启 / 退出.
+- Autostart is **off by default**; only the tray menu toggle changes it.
+- Autostart launches with `--hidden`, so the window starts in the tray.
+
+## Notifications
+
+- Task status events only; no sound, no in-app alerts.
+- Settings:
+  - enable/disable
+  - scope: all tasks or subscribed only
+  - statuses: running / exited / failed / killed / lost
+- Each task row has a bell to subscribe/unsubscribe.
+- Notifications are sent through the Windows toast API with `Sound::None`.
+- If notifications are enabled after the app has been running, old replayed events are ignored.
 
 ## First run
 
@@ -76,15 +98,16 @@ No TLS is used; Tailscale/WireGuard provides the encrypted link. The token preve
 
 Implemented:
 
-- tasks/logs/attach/units/settings
+- task list / create / attach / stop / ack
+- server-side units in the create dialog
+- tray, close-to-tray, optional autostart
+- silent status notifications with subscription controls
 - token in Windows Credential Manager
 - SSE reconnect with `Last-Event-ID`
 
 Not yet:
 
-- tray icon / Windows toast notifications
-- autostart
+- log viewer / task detail page
 - auto-update
 - unit editing UI
-
-Those are the next client milestones.
+- installer code signing
