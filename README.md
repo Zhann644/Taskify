@@ -273,10 +273,14 @@ taskify --server prod ls
 
 源码在 [desktop/](desktop/)，Tauri 2 + React + xterm.js。
 
-界面只有两个页面：
+主窗口只有任务列表：
 
 - **任务列表**：状态、任务名、时间、终端/停止/签收、单任务通知铃铛
-- **设置**：服务器 URL、token、任务通知订阅
+
+设置不是整页，而是从头部齿轮或托盘打开的居中弹窗（约 560px 宽、最大 80vh，内部滚动；Esc、关闭按钮或点遮罩关闭；焦点锁定并在关闭后归还），包含服务器 URL、token 和任务通知订阅。
+
+- 所有图标为内联 SVG（统一 24 viewBox、stroke、16/18px），不使用 emoji 或字符图标
+- 应用图标黑底白色圆角方框+对勾；托盘透明底黑色同款 mark；`cd desktop && npm run icons` 重新生成
 
 托盘：
 

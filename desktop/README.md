@@ -5,6 +5,7 @@ Windows desktop client for Taskify, built with Tauri 2 + React + xterm.js.
 ## What it does
 
 - Monochrome task list: name, status, time, terminal/stop/ack
+- Settings as a centred modal, never a second full page
 - Create tasks or run server-side units
 - Attach to a running PTY in an xterm.js terminal
 - Tray icon: open list/settings, optional autostart, quit
@@ -15,6 +16,16 @@ Windows desktop client for Taskify, built with Tauri 2 + React + xterm.js.
 - Server URL + admin token stored in Windows Credential Manager
 
 The Rust side owns the HTTP, SSE and WebSocket connections. The webview never receives the token.
+
+## UI
+
+- The main window is only the task list. Settings is a centred overlay opened from the header gear or the tray menu.
+- Settings is about 560px wide, capped at 80vh, with an internally scrolling body. Escape, the close button, or clicking the backdrop closes it; focus is trapped inside and restored to the opener.
+- Controls are compact: 32px buttons/inputs, 16px custom radio/checkbox, 52px task rows, 1px borders, 6-9px radii.
+- Every icon comes from the shared inline-SVG `Icon` component (24x24 viewBox, stroke drawing, 16/18px sizes). No emoji or character glyphs.
+- App icon: black rounded tile with a white rounded-square check mark.
+- Tray icon: transparent background with the same mark in black. Left click opens the list; right click opens 任务列表 / 设置 / 开机自启 / 退出.
+- Regenerate all icon assets with `npm run icons` (writes `32x32.png`, `128x128.png`, a 7-size `icon.ico`, and `tray-icon.png` under `src-tauri/icons/`).
 
 ## Requirements
 
@@ -38,6 +49,7 @@ Tauri does not cross-compile from Linux to Windows. The GitHub Actions workflow 
 ```bash
 cd desktop
 npm install
+npm run icons   # only needed after changing scripts/make-icons.mjs
 npm run tauri dev
 ```
 
@@ -88,9 +100,9 @@ Push a change under `desktop/` or run the workflow manually.
    ```bash
    taskify serve --host "$(tailscale ip -4)" --port 7420
    ```
-2. Open Settings in the client.
+2. Open Settings from the header gear (or tray → 设置).
 3. Enter `http://<magicdns-or-tailscale-ip>:7420` and the admin token.
-4. Save and connect.
+4. Save and connect; the modal closes once the client is connected.
 
 No TLS is used; Tailscale/WireGuard provides the encrypted link. The token prevents cross-site tools from calling the daemon.
 
@@ -100,6 +112,8 @@ Implemented:
 
 - task list / create / attach / stop / ack
 - server-side units in the create dialog
+- settings modal with focus management and compact controls
+- inline-SVG icon set and regenerated app/tray icons
 - tray, close-to-tray, optional autostart
 - silent status notifications with subscription controls
 - token in Windows Credential Manager

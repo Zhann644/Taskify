@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useId } from 'react';
+import { Modal } from './Modal';
 
 interface ConfirmDialogProps {
   title: string;
@@ -17,37 +18,31 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  const confirmRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    confirmRef.current?.focus();
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [busy, onCancel]);
+  const titleId = useId();
 
   return (
-    <div className="modal-backdrop">
-      <section className="confirm-dialog" role="dialog" aria-modal="true">
-        <h2>{title}</h2>
-        <p>{message}</p>
-        <div className="confirm-actions">
-          <button type="button" className="button" onClick={onCancel} disabled={busy}>
-            取消
-          </button>
-          <button
-            ref={confirmRef}
-            type="button"
-            className="button button-primary"
-            onClick={onConfirm}
-            disabled={busy}
-          >
-            {busy ? '处理中…' : confirmLabel}
-          </button>
-        </div>
-      </section>
-    </div>
+    <Modal
+      onClose={onCancel}
+      labelledBy={titleId}
+      className="confirm-dialog"
+      closeOnEscape={!busy}
+      closeOnBackdrop={!busy}
+    >
+      <h2 id={titleId}>{title}</h2>
+      <p>{message}</p>
+      <div className="confirm-actions">
+        <button type="button" className="button" onClick={onCancel} disabled={busy} data-autofocus>
+          取消
+        </button>
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={onConfirm}
+          disabled={busy}
+        >
+          {busy ? '处理中…' : confirmLabel}
+        </button>
+      </div>
+    </Modal>
   );
 }

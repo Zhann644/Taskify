@@ -327,7 +327,9 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 `desktop/` 是 Tauri 2 + React + xterm.js 客户端：
 
 - Rust 侧统一持有 HTTP、SSE、WebSocket 连接；token 存 Windows Credential Manager，不返回给前端。
-- 只保留两个页面：黑白灰任务列表 + 设置；不展示 cwd/command 等详细信息。
+- 主窗口只保留黑白灰任务列表；设置是从头部齿轮或托盘打开的居中弹窗（约 560px 宽、最大 80vh、内部滚动，Esc/关闭按钮/遮罩关闭，焦点锁定并在关闭后归还），不展示 cwd/command 等详细信息。
+- 所有 UI 图标为统一 `Icon` 组件输出的内联 SVG（24 viewBox、stroke、16/18px），不使用 emoji 或字符图标；任务行约 52px，控件保持紧凑。
+- 应用图标为黑底白色圆角方框+对勾；托盘为透明底黑色同款 mark；`cd desktop && npm run icons` 生成 32x32.png、128x128.png、多尺寸 icon.ico 与 tray-icon.png。
 - 新建任务/运行 unit、attach 终端、stop、ack；签收/清空使用自定义确认框。
 - 托盘：透明底黑色图标，左键任务列表，右键任务列表/设置/开机自启/退出；关闭窗口隐藏到托盘。
 - 开机自启默认关闭，仅托盘菜单勾选；自启时带 `--hidden`。

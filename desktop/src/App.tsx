@@ -3,7 +3,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { backend, errorMessage, isTauriRuntime } from './api';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { CreateTaskModal } from './components/CreateTaskModal';
-import { Settings } from './components/Settings';
+import { Icon, type IconName } from './components/Icon';
+import { SettingsModal } from './components/SettingsModal';
 import { TerminalPanel } from './components/TerminalPanel';
 import type {
   ConfigView,
@@ -15,8 +16,6 @@ import type {
   UnitSummary,
 } from './types';
 import { formatRelative, statusText, truncate } from './utils';
-
-type View = 'tasks' | 'settings';
 
 interface ConfirmState {
   title: string;
@@ -66,19 +65,21 @@ function loadSubscriptions(): Set<string> {
   }
 }
 
-function BellIcon({ filled }: { filled: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-      <path
-        d="M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6.5H4c.5-1 2-2.5 2-6.5Z"
-        fill={filled ? 'currentColor' : 'none'}
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path d="M10 18a2 2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.6" />
-    </svg>
-  );
+function statusIconName(status: TaskStatus): IconName {
+  switch (status) {
+    case 'running':
+      return 'loader';
+    case 'exited':
+      return 'check';
+    case 'failed':
+      return 'close';
+    case 'killed':
+      return 'minus';
+    case 'lost':
+      return 'alert';
+    default:
+      return 'alert';
+  }
 }
 
 export default function App() {
@@ -86,7 +87,7 @@ export default function App() {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [connected, setConnected] = useState(false);
   const [eventsStatus, setEventsStatus] = useState<string>('offline');
-  const [view, setView] = useState<View>('tasks');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [units, setUnits] = useState<UnitSummary[]>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -155,17 +156,22 @@ export default function App() {
       await Promise.all([refreshTasks(), refreshUnits()]);
       await backend.startEvents();
       setConnected(true);
-      setView('tasks');
+      setSettingsOpen(false);
     } catch (caught) {
       setConnected(false);
       setEventsStatus('error');
       setError(errorMessage(caught));
-      setView('settings');
+      setSettingsOpen(true);
       void backend.stopEvents().catch(() => {});
     } finally {
       setBusy(false);
     }
   }, [refreshTasks, refreshUnits]);
+
+  const openSettings = useCallback((): void => {
+    setError(null);
+    setSettingsOpen(true);
+  }, []);
 
   useEffect(() => {
     if (!tauri) return;
@@ -224,7 +230,12 @@ export default function App() {
       );
       unlisteners.push(
         await listen<string>('taskify-open-view', (event) => {
-          setView(event.payload === 'settings' ? 'settings' : 'tasks');
+          if (event.payload === 'settings') {
+            setError(null);
+            setSettingsOpen(true);
+          } else {
+            setSettingsOpen(false);
+          }
         }),
       );
 
@@ -234,7 +245,7 @@ export default function App() {
       if (loaded.serverUrl && loaded.hasToken) {
         await connect();
       } else {
-        setView('settings');
+        setSettingsOpen(true);
       }
     };
 
@@ -242,7 +253,7 @@ export default function App() {
       if (disposed) return;
       setError(errorMessage(caught));
       setConfig(EMPTY_CONFIG);
-      setView('settings');
+      setSettingsOpen(true);
     });
 
     return () => {
@@ -336,7 +347,7 @@ export default function App() {
     setUnits([]);
     setTerminalTask(null);
     setEventsStatus('offline');
-    setView('settings');
+    openSettings();
   };
 
   const requestClear = (): void => {
@@ -358,10 +369,11 @@ export default function App() {
   if (!tauri) {
     return (
       <div className="boot-screen">
-        <div>
-          <h1>Taskify</h1>
-          <p>请通过 Tauri 启动客户端。</p>
-        </div>
+        <span className="boot-mark">
+          <Icon name="logo" size={30} />
+        </span>
+        <h1>Taskify</h1>
+        <p>请通过 Tauri 启动客户端。</p>
       </div>
     );
   }
@@ -369,10 +381,11 @@ export default function App() {
   if (!config) {
     return (
       <div className="boot-screen">
-        <div>
-          <h1>Taskify</h1>
-          <p>正在载入…</p>
-        </div>
+        <span className="boot-mark">
+          <Icon name="logo" size={30} />
+        </span>
+        <h1>Taskify</h1>
+        <p>正在载入…</p>
       </div>
     );
   }
@@ -385,101 +398,139 @@ export default function App() {
         : '事件断开'
     : '未连接';
 
+  const modalOpen = settingsOpen || showCreate || terminalTask !== null || confirm !== null;
+
   return (
     <div className="app">
-      <header className="window-header">
-        <div className="brand">
-          <span className="brand-mark">T</span>
-          <span className="brand-name">Taskify</span>
-        </div>
-        <div className={`connection ${connected ? 'online' : ''}`}>
-          <span className="dot" />
-          <span>{connectionText}</span>
-        </div>
-        <div className="header-actions">
-          <button type="button" className="button" onClick={() => setView('tasks')} disabled={view === 'tasks'}>
-            任务
-          </button>
-          <button type="button" className="button" onClick={() => setView('settings')} disabled={view === 'settings'}>
-            设置
-          </button>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => setShowCreate(true)}
-            disabled={!connected}
-          >
-            新建任务
-          </button>
-        </div>
-      </header>
+      <div className="app-main" aria-hidden={modalOpen || undefined}>
+        <header className="window-header">
+          <div className="brand">
+            <span className="brand-mark">
+              <Icon name="logo" size={20} />
+            </span>
+            <span className="brand-name">Taskify</span>
+          </div>
 
-      {error && (
-        <div className="error-banner">
-          <span>{error}</span>
-          <button type="button" className="button button-ghost" onClick={() => setError(null)}>
-            关闭
-          </button>
-        </div>
-      )}
+          <div className={`connection${connected ? ' online' : ''}`} aria-live="polite">
+            <span className="dot" />
+            <span>{connectionText}</span>
+          </div>
 
-      {view === 'tasks' ? (
+          <div className="header-actions">
+            <button
+              type="button"
+              className="icon-button"
+              onClick={openSettings}
+              aria-label="打开设置"
+              title="设置"
+              aria-haspopup="dialog"
+            >
+              <Icon name="settings" size={18} />
+            </button>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => setShowCreate(true)}
+              disabled={!connected}
+            >
+              <Icon name="plus" size={16} />
+              <span>新建任务</span>
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div className="error-banner" role="alert">
+            <Icon name="alert" size={16} />
+            <span className="error-text">{error}</span>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setError(null)}
+              aria-label="关闭错误提示"
+              title="关闭"
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        )}
+
         <main className="task-page">
           <div className="list-head">
             <h1>任务</h1>
-            <span>{tasks.length}</span>
+            <span className="list-count">{tasks.length}</span>
           </div>
 
           <div className="task-list">
             {tasks.length === 0 && (
               <div className="empty">
+                <Icon name="logo" size={28} />
                 <strong>没有任务</strong>
-                <span>{connected ? '点「新建任务」开始。' : '先在设置里连接服务器。'}</span>
+                <span>{connected ? '点击「新建任务」开始。' : '点击右上角设置连接服务器。'}</span>
               </div>
             )}
 
             {tasks.map((task) => (
               <div className="task-row" key={task.id}>
-                <span className={`task-status-dot status-${task.status}`} />
+                <span className={`task-status-icon status-${task.status}`} title={statusText(task.status)}>
+                  <Icon name={statusIconName(task.status)} size={16} />
+                </span>
+
                 <div className="task-main">
                   <span className="task-name">{truncate(task.name, 90)}</span>
                   <span className="task-meta">
                     #{task.id} · {formatRelative(task.updatedAt)}
                   </span>
                 </div>
+
                 <span className={`status-pill status-${task.status}`}>{statusText(task.status)}</span>
+
                 <div className="task-actions">
                   <button
                     type="button"
                     className={subscribed.has(task.id) ? 'icon-button bell active' : 'icon-button bell'}
                     title={subscribed.has(task.id) ? '取消订阅通知' : '订阅任务通知'}
+                    aria-label={subscribed.has(task.id) ? '取消订阅通知' : '订阅任务通知'}
+                    aria-pressed={subscribed.has(task.id)}
                     onClick={() => toggleSubscription(task.id)}
                   >
-                    <BellIcon filled={subscribed.has(task.id)} />
+                    <Icon name={subscribed.has(task.id) ? 'bellFilled' : 'bell'} size={16} />
                   </button>
+
                   {task.status === 'running' && (
                     <>
-                      <button type="button" className="button button-small" onClick={() => setTerminalTask(task)}>
-                        终端
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="打开终端"
+                        aria-label="打开终端"
+                        onClick={() => setTerminalTask(task)}
+                      >
+                        <Icon name="terminal" size={16} />
                       </button>
                       <button
                         type="button"
-                        className="button button-small"
+                        className="icon-button"
+                        title="停止任务"
+                        aria-label="停止任务"
                         onClick={() => void runAction('停止', () => backend.stopTask(task.id))}
                         disabled={busy}
                       >
-                        停止
+                        <Icon name="stop" size={16} />
                       </button>
                     </>
                   )}
+
                   {task.status !== 'running' && (
                     <button
                       type="button"
-                      className="button button-small"
+                      className="icon-button"
+                      title="签收任务"
+                      aria-label="签收任务"
                       onClick={() => confirmAck(task)}
                       disabled={busy}
                     >
-                      签收
+                      <Icon name="check" size={16} />
                     </button>
                   )}
                 </div>
@@ -487,18 +538,19 @@ export default function App() {
             ))}
           </div>
         </main>
-      ) : (
-        <main className="settings-page">
-          <Settings
-            config={config}
-            notifications={notifications}
-            onSaved={handleConfigSaved}
-            onRequestClear={requestClear}
-            onNotificationsChange={updateNotifications}
-            onTestNotification={testNotification}
-            onBack={() => setView('tasks')}
-          />
-        </main>
+      </div>
+
+      {settingsOpen && (
+        <SettingsModal
+          config={config}
+          notifications={notifications}
+          connectionError={error}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={handleConfigSaved}
+          onRequestClear={requestClear}
+          onNotificationsChange={updateNotifications}
+          onTestNotification={testNotification}
+        />
       )}
 
       {showCreate && (

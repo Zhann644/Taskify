@@ -6,6 +6,10 @@ import zlib from 'node:zlib';
 const here = dirname(fileURLToPath(import.meta.url));
 const iconsDir = join(here, '..', 'src-tauri', 'icons');
 
+const SS = 8;
+const INK = 8; // app icon tile colour, #080808
+const WHITE = 255;
+
 const crcTable = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {
@@ -31,58 +35,18 @@ function chunk(type, data) {
   return Buffer.concat([length, name, data, crc]);
 }
 
-function makePng(size) {
+function png(size, pixels) {
   const stride = size * 4 + 1;
   const raw = Buffer.alloc(stride * size);
-  const radius = size * 0.22;
-
-  const insideRounded = (x, y) => {
-    const nx = Math.min(x, size - 1 - x);
-    const ny = Math.min(y, size - 1 - y);
-    if (nx >= radius || ny >= radius) return true;
-    const dx = radius - nx;
-    const dy = radius - ny;
-    return dx * dx + dy * dy <= radius * radius;
-  };
-
   for (let y = 0; y < size; y += 1) {
     raw[y * stride] = 0;
-    for (let x = 0; x < size; x += 1) {
-      const offset = y * stride + 1 + x * 4;
-      if (!insideRounded(x, y)) {
-        raw[offset + 3] = 0;
-        continue;
-      }
-      const t = (x / size) * 0.65 + (y / size) * 0.35;
-      raw[offset] = Math.round(35 + t * 30);
-      raw[offset + 1] = Math.round(80 + t * 50);
-      raw[offset + 2] = Math.round(190 + t * 55);
-      raw[offset + 3] = 255;
-
-      const barWidth = size * 0.075;
-      const top = size * 0.27;
-      const bottom = size * 0.74;
-      const left = size * 0.29;
-      const right = size * 0.71;
-      const horizontal = y >= top && y <= top + barWidth && x >= left && x <= right;
-      const vertical = x >= size * 0.46 && x <= size * 0.54 && y >= top && y <= bottom;
-      if (horizontal || vertical) {
-        raw[offset] = 255;
-        raw[offset + 1] = 255;
-        raw[offset + 2] = 255;
-      }
-    }
+    pixels.copy(raw, y * stride + 1, y * size * 4, (y + 1) * size * 4);
   }
-
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
   header[8] = 8;
   header[9] = 6;
-  header[10] = 0;
-  header[11] = 0;
-  header[12] = 0;
-
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk('IHDR', header),
@@ -91,69 +55,149 @@ function makePng(size) {
   ]);
 }
 
-function makeIco(png, size) {
+/** Signed distance to a rounded rectangle; negative means inside. */
+function sdRoundRect(px, py, cx, cy, halfW, halfH, radius) {
+  const dx = Math.abs(px - cx) - (halfW - radius);
+  const dy = Math.abs(py - cy) - (halfH - radius);
+  const outside = Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
+  return outside + Math.min(Math.max(dx, dy), 0) - radius;
+}
+
+function sdSegment(px, py, ax, ay, bx, by) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lengthSq = abx * abx + aby * aby;
+  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lengthSq));
+  return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
+}
+
+function onStroke(px, py, points, halfWidth) {
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[i + 1];
+    if (sdSegment(px, py, ax, ay, bx, by) <= halfWidth) return true;
+  }
+  return false;
+}
+
+function appSample(px, py, size) {
+  const half = size / 2;
+  if (sdRoundRect(px, py, half, half, half, half, size * 0.23) > 0) {
+    return { bg: 0, mark: 0 };
+  }
+
+  const detail = size <= 24 ? 1.16 : 1;
+  const box = sdRoundRect(px, py, half, half, size * 0.32, size * 0.32, size * 0.085);
+  const boxStroke = Math.abs(box) <= size * 0.0325 * detail;
+  const check = onStroke(
+    px,
+    py,
+    [
+      [size * 0.315, size * 0.505],
+      [size * 0.445, size * 0.635],
+      [size * 0.685, size * 0.375],
+    ],
+    size * 0.0375 * detail,
+  );
+
+  return { bg: 1, mark: boxStroke || check ? 1 : 0 };
+}
+
+function traySample(px, py, size) {
+  const half = size / 2;
+  const box = sdRoundRect(px, py, half, half, size * 0.35, size * 0.35, size * 0.1);
+  const boxStroke = Math.abs(box) <= size * 0.0425;
+  const check = onStroke(
+    px,
+    py,
+    [
+      [size * 0.31, size * 0.505],
+      [size * 0.44, size * 0.635],
+      [size * 0.69, size * 0.365],
+    ],
+    size * 0.05,
+  );
+  return boxStroke || check ? 1 : 0;
+}
+
+function renderApp(size) {
+  const pixels = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let bg = 0;
+      let mark = 0;
+      for (let sy = 0; sy < SS; sy += 1) {
+        for (let sx = 0; sx < SS; sx += 1) {
+          const sample = appSample(x + (sx + 0.5) / SS, y + (sy + 0.5) / SS, size);
+          bg += sample.bg;
+          mark += sample.mark;
+        }
+      }
+      bg /= SS * SS;
+      mark /= SS * SS;
+      const offset = (y * size + x) * 4;
+      const value = bg > 0 ? Math.round((INK * (bg - mark) + WHITE * mark) / bg) : 0;
+      pixels[offset] = value;
+      pixels[offset + 1] = value;
+      pixels[offset + 2] = value;
+      pixels[offset + 3] = Math.round(bg * 255);
+    }
+  }
+  return png(size, pixels);
+}
+
+function renderTray(size) {
+  const pixels = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let coverage = 0;
+      for (let sy = 0; sy < SS; sy += 1) {
+        for (let sx = 0; sx < SS; sx += 1) {
+          coverage += traySample(x + (sx + 0.5) / SS, y + (sy + 0.5) / SS, size);
+        }
+      }
+      coverage /= SS * SS;
+      const offset = (y * size + x) * 4;
+      pixels[offset] = 0;
+      pixels[offset + 1] = 0;
+      pixels[offset + 2] = 0;
+      pixels[offset + 3] = Math.round(coverage * 255);
+    }
+  }
+  return png(size, pixels);
+}
+
+function makeIco(images) {
   const header = Buffer.alloc(6);
   header.writeUInt16LE(0, 0);
   header.writeUInt16LE(1, 2);
-  header.writeUInt16LE(1, 4);
+  header.writeUInt16LE(images.length, 4);
 
-  const entry = Buffer.alloc(16);
-  entry[0] = size >= 256 ? 0 : size;
-  entry[1] = size >= 256 ? 0 : size;
-  entry[2] = 0;
-  entry[3] = 0;
-  entry.writeUInt16LE(1, 4);
-  entry.writeUInt16LE(32, 6);
-  entry.writeUInt32LE(png.length, 8);
-  entry.writeUInt32LE(22, 12);
+  let offset = 6 + images.length * 16;
+  const entries = images.map(({ size, data }) => {
+    const entry = Buffer.alloc(16);
+    entry[0] = size >= 256 ? 0 : size;
+    entry[1] = size >= 256 ? 0 : size;
+    entry[2] = 0;
+    entry[3] = 0;
+    entry.writeUInt16LE(1, 4);
+    entry.writeUInt16LE(32, 6);
+    entry.writeUInt32LE(data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    offset += data.length;
+    return entry;
+  });
 
-  return Buffer.concat([header, entry, png]);
+  return Buffer.concat([header, ...entries, ...images.map((image) => image.data)]);
 }
 
-function makeTrayPng(size) {
-  const stride = size * 4 + 1;
-  const raw = Buffer.alloc(stride * size);
-  for (let y = 0; y < size; y += 1) {
-    raw[y * stride] = 0;
-    for (let x = 0; x < size; x += 1) {
-      const offset = y * stride + 1 + x * 4;
-      raw[offset + 3] = 0;
-      const barWidth = Math.max(2, Math.round(size * 0.11));
-      const top = Math.round(size * 0.22);
-      const bottom = Math.round(size * 0.78);
-      const left = Math.round(size * 0.22);
-      const right = Math.round(size * 0.78);
-      const horizontal = y >= top && y < top + barWidth && x >= left && x <= right;
-      const vertical =
-        x >= Math.round(size * 0.44) &&
-        x < Math.round(size * 0.44) + barWidth &&
-        y >= top &&
-        y <= bottom;
-      if (horizontal || vertical) {
-        raw[offset] = 0;
-        raw[offset + 1] = 0;
-        raw[offset + 2] = 0;
-        raw[offset + 3] = 255;
-      }
-    }
-  }
+const appSizes = [16, 24, 32, 48, 64, 128, 256];
 
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(size, 0);
-  header.writeUInt32BE(size, 4);
-  header[8] = 8;
-  header[9] = 6;
-
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', header),
-    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-
-writeFileSync(join(iconsDir, '32x32.png'), makePng(32));
-writeFileSync(join(iconsDir, '128x128.png'), makePng(128));
-writeFileSync(join(iconsDir, 'icon.ico'), makeIco(makePng(256), 256));
-writeFileSync(join(iconsDir, 'tray-icon.png'), makeTrayPng(32));
-console.log('icons written');
+writeFileSync(join(iconsDir, '32x32.png'), renderApp(32));
+writeFileSync(join(iconsDir, '128x128.png'), renderApp(128));
+writeFileSync(
+  join(iconsDir, 'icon.ico'),
+  makeIco(appSizes.map((size) => ({ size, data: renderApp(size) }))),
+);
+writeFileSync(join(iconsDir, 'tray-icon.png'), renderTray(32));
+console.log('icons written: 32x32.png, 128x128.png, icon.ico (7 sizes), tray-icon.png');

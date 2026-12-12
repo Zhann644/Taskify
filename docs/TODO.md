@@ -15,7 +15,7 @@
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
 - Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；未填字段遵循普通 run 默认（cwd/name/timeout 不强制覆盖）。
-- Windows 客户端：黑白灰任务列表 + 设置、托盘/关闭到托盘、可选开机自启、静音系统通知（按状态/范围/单任务订阅）、自定义确认框；Actions 构建通过。
+- Windows 客户端：黑白灰任务列表 + 居中设置弹窗（约 560px、80vh、内部滚动、Esc/遮罩/焦点管理）、统一内联 SVG 图标、托盘/关闭到托盘、可选开机自启、静音系统通知（按状态/范围/单任务订阅）、自定义确认框；Actions 构建通过。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
 - 测试：50 个用例通过（单元 + 进程内 API/WebSocket 集成）。
@@ -49,6 +49,7 @@
 - [x] Tauri 2 + React + Vite + xterm.js 脚手架。
 - [x] Rust 侧 HTTP/SSE/WebSocket；token 存 Windows Credential Manager，不进前端。
 - [x] 简化界面：黑白灰任务列表 + 设置；新建、attach、stop、ack、unit（在新建弹窗里）。
+- [x] 界面重设计：设置改为居中弹窗（约 560px、80vh、内部滚动、Esc/遮罩/焦点管理）；统一内联 SVG 图标；16px 自定义 radio/checkbox；重做应用与托盘图标；`npm run icons` 生成资源。
 - [x] 自定义签收/清空确认框，移除浏览器 `confirm`。
 - [x] SSE 自动重连与 `Last-Event-ID`、轮询兜底。
 - [x] 托盘：透明底黑图标、左键列表、右键列表/设置/开机自启/退出；关闭隐藏到托盘。
