@@ -74,6 +74,9 @@
 - [ ] 安装包代码签名，减少 SmartScreen 警告。
 - [ ] unit 编辑 UI、任务搜索增强。
 - [ ] 通知在 Windows 真机的 AUMID/静音行为验收；开发模式当前会回退到 PowerShell 身份。
+- [ ] **单实例保护**：第二次启动聚焦已有窗口，避免双托盘/重复通知（tauri-plugin-single-instance）。
+- [ ] Windows DPI 125%/150% 下弹窗、任务行、图标对齐验收。
+- [ ] 窗口大小/位置持久化（可选）。
 
 ## P2：值得排期
 
@@ -115,8 +118,8 @@
 ## 建议顺序
 
 1. 部署 server：重启 `taskifyd` 获取最新 units API，并改绑 Tailscale IP；从 Windows 验证 `/v1/info` 和 `/v1/units`。
-2. Windows 真机安装验收：MSI/NSIS、WebView2、token、attach、托盘、自启、通知 AUMID/静音。
-3. 修复验收问题：托盘对比度、通知点击行为、焦点/缩放、安装/卸载。
+2. Windows 真机安装验收：MSI/NSIS、WebView2、token、attach、托盘、自启、通知 AUMID/静音、DPI、单实例。
+3. 修复验收问题：托盘对比度、通知点击行为、焦点/缩放、安装/卸载、单实例。
 4. 安装包签名 + Tauri 自动更新 + CI actions 升级。
 5. server 端 unit 写接口、通知高级过滤、导出/prune/搜索。
 6. PTY/systemd 模板等基础设施收尾。
