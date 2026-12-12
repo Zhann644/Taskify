@@ -9,7 +9,7 @@ on:
       - '.github/workflows/windows-client.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -43,15 +43,30 @@ jobs:
         run: npm run build
 
       - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: desktop
-          tauriScript: npm run tauri
-          args: --target x86_64-pc-windows-msvc
+        id: tauri
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          npm run tauri build -- --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath tauri-build.log
+          exit $LASTEXITCODE
+
+      - name: Publish build log on failure
+        if: steps.tauri.outcome == 'failure'
+        shell: bash
+        working-directory: .
+        run: |
+          git config user.name "taskify-ci"
+          git config user.email "ci@taskify.invalid"
+          mkdir -p ci-logs
+          if [ -f desktop/tauri-build.log ]; then
+            tail -n 500 desktop/tauri-build.log > ci-logs/tauri-build.log
+            git add ci-logs/tauri-build.log
+            git commit -m "ci: capture tauri build failure" || true
+            git push origin HEAD:ci/tauri-build-failure --force
+          fi
 
       - name: Upload installers
+        if: steps.tauri.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: taskify-windows

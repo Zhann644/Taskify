@@ -245,6 +245,9 @@ async fn clear_config(app: AppHandle) -> Result<(), String> {
     if path.exists() {
         std::fs::remove_file(path).map_err(|error| format!("remove config: {error}"))?;
     }
+    if let Ok(entry) = keyring_entry() {
+        let _ = entry.delete_credential();
+    }
     Ok(())
 }
 

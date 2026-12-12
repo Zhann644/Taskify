@@ -708,6 +708,7 @@ desktop/                     # Windows 客户端
 | 单元 | Store 原子写/恢复、环形缓冲裁剪、ID、配置优先级、server unit 解析、参数校验 | 纯函数，快 |
 | 集成 | 临时目录起进程内 server（pipe backend），用 `fetch` 走完整 API；`sh -c 'echo hi; exit 3'` 验证状态与退出码 | 不依赖 PTY |
 | WS | 用 `ws` 客户端连 attach，验证 hello/回放/输入/关闭不杀任务 | pipe backend 即可 |
+| Windows | `cd desktop && npm run build`，GitHub Actions 跑 Tauri/MSI/NSIS | Vite/TypeScript；Tauri 在 windows-latest 构建 |
 | E2E | `npm run build` 后 spawn `node dist/index.js ...` 黑盒 | 覆盖 bin 与参数解析 |
 | PTY | 能力探测：能 spawn `/bin/true` 才跑；否则 skip | 本沙箱会 skip，需在普通主机补一次手工验收 |
 
