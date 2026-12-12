@@ -1,0 +1,46 @@
+{
+  "name": "taskify",
+  "version": "0.1.0",
+  "description": "Remote task hosting CLI: run long-running commands in daemon-owned PTY sessions and attach/detach from anywhere",
+  "type": "module",
+  "bin": {
+    "taskify": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run test",
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run build"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "keywords": [
+    "cli",
+    "task",
+    "remote",
+    "pty",
+    "daemon",
+    "session"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0",
+    "commander": "^15.1.0",
+    "ws": "^8.23.2"
+  }
+}
