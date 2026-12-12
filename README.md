@@ -278,7 +278,7 @@ taskify --server prod ls
 
 构建：
 
-- GitHub Actions：`.github/workflows/windows-client.yml`，`windows-latest` 产出 MSI + NSIS，artifact 名 `taskify-windows`
+- GitHub Actions：`.github/workflows/windows-client.yml`，`windows-latest` 产出 MSI + NSIS，artifact 名 `taskify-windows`；首次构建已通过
 - 本地（Windows）：Node 22+、Rust、VS Build Tools C++、WebView2，然后 `cd desktop && npm install && npm run tauri build`
 - Tauri 不能从 Linux 交叉编译到 Windows，所以本地 Linux 只用于前端构建和开发
 

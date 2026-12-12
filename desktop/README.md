@@ -56,6 +56,7 @@ Workflow: `.github/workflows/windows-client.yml`
 - Runs on `windows-latest`
 - Builds MSI + NSIS
 - Uploads the `taskify-windows` artifact
+- First build passed on GitHub Actions (artifact available from the workflow run)
 
 Push a change under `desktop/` or run the workflow manually.
 

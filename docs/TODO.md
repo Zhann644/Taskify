@@ -16,7 +16,7 @@
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
 - Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；本机 `git-push-retry` 共享给所有客户端。
 - Windows 客户端排期：Tauri 2 + Rust 侧 HTTP/SSE/WS，token 存 Credential Manager；GitHub Actions `windows-latest` 构建 MSI/NSIS。
-- Windows 客户端初版已落地：Tauri 2 + React + xterm.js、Rust 侧 HTTP/SSE/WS、token 存 Windows Credential Manager、任务/日志/attach/units、GitHub Actions Windows 构建 workflow。
+- Windows 客户端初版已落地：Tauri 2 + React + xterm.js、Rust 侧 HTTP/SSE/WS、token 存 Windows Credential Manager、任务/日志/attach/units、GitHub Actions Windows 构建 workflow；首次 Actions 构建通过并产出 `taskify-windows` artifact。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
 - 测试：50 个用例通过（单元 + 进程内 API/WebSocket 集成）。
@@ -52,7 +52,8 @@
 - [x] 任务列表、新建、logs follow、attach、ack、stop/kill/remove、unit 列表/运行、Settings。
 - [x] SSE 自动重连与 `Last-Event-ID`、轮询兜底。
 - [x] GitHub Actions `windows-latest` + `tauri-apps/tauri-action`，产出 MSI/NSIS。
-- [ ] 第一次 Actions 构建验证并修复 Windows 编译/打包问题。
+- [x] 第一次 Actions 构建验证：Windows runner 编译、MSI/NSIS 打包、artifact 上传通过。
+- [ ] 在 Windows 10/11 真机安装 MSI/NSIS，验证 WebView2、token、attach、Tailscale 连接。
 - [ ] 托盘常驻、Windows toast、开机启动、自动更新。
 - [ ] unit 编辑 UI、任务搜索增强。
 - [ ] WebView2 说明与安装器验收（Win10/11）。

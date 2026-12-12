@@ -43,47 +43,9 @@ jobs:
         run: npm run build
 
       - name: Build Tauri app
-        id: tauri
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          npm run tauri build -- --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath tauri-build.log
-          exit $LASTEXITCODE
-
-      - name: Surface Tauri errors
-        if: steps.tauri.outcome == 'failure'
-        shell: bash
-        working-directory: .
-        run: |
-          if [ ! -f desktop/tauri-build.log ]; then
-            echo "::error title=Tauri build::log file missing"
-            exit 0
-          fi
-          found=0
-          detail=$(grep -A 8 -B 2 -m1 -E 'error\[E[0-9]+\]|error:' desktop/tauri-build.log | tr '\n' '|' | cut -c1-3000)
-          if [ -n "$detail" ]; then
-            echo "::error title=Tauri build::$detail"
-          fi
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            found=1
-            echo "::error title=Tauri build::${line//$'\n'/ }"
-          done < <(grep -E 'error(\[E[0-9]+\])?:|error:|panicked|failed to' desktop/tauri-build.log | tail -n 25)
-          if [ "$found" -eq 0 ]; then
-            summary=$(tail -n 40 desktop/tauri-build.log | tr '\n' ' ' | cut -c1-1500)
-            echo "::error title=Tauri build::$summary"
-          fi
-
-      - name: Upload build log
-        if: steps.tauri.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-build-log
-          path: desktop/tauri-build.log
-          if-no-files-found: warn
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc
 
       - name: Upload installers
-        if: steps.tauri.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: taskify-windows
