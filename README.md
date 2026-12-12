@@ -203,6 +203,7 @@ npm run build
 
 脚本依次执行 `npm install` → `npm run build` → `npm install -g .`，然后 `sudo systemctl daemon-reload` + `sudo systemctl restart taskifyd`，最后轮询 `/v1/info` 确认服务就绪。需要目标机已有该 unit；服务名、端口、状态目录可通过 `TASKIFY_SERVICE`、`TASKIFY_PORT`、`TASKIFY_STATE_DIR` 覆盖。
 
-## 设计
+## 文档
 
-架构、协议、状态模型、安全与里程碑见 [DESIGN.md](./DESIGN.md)。
+- [设计文档](docs/DESIGN.md)：架构、协议、状态模型、安全与里程碑
+- [TODO / Roadmap](docs/TODO.md)：待办、已知问题与优先级
