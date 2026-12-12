@@ -60,6 +60,10 @@ jobs:
             exit 0
           fi
           found=0
+          detail=$(grep -A 8 -B 2 -m1 -E 'error\[E[0-9]+\]|error:' desktop/tauri-build.log | tr '\n' '|' | cut -c1-3000)
+          if [ -n "$detail" ]; then
+            echo "::error title=Tauri build::$detail"
+          fi
           while IFS= read -r line; do
             [ -z "$line" ] && continue
             found=1

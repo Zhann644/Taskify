@@ -566,8 +566,9 @@ async fn start_events(app: AppHandle) -> Result<(), String> {
     if let Some(handle) = events.take() {
         handle.abort();
     }
+    let app_for_loop = app.clone();
     *events = Some(tauri::async_runtime::spawn(async move {
-        sse_loop(app).await;
+        sse_loop(app_for_loop).await;
     }));
     Ok(())
 }
