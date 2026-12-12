@@ -62,6 +62,7 @@
 - [x] SSE 自动重连与 `Last-Event-ID`、轮询兜底。
 - [x] 托盘：透明底黑图标、左键列表、右键列表/设置/开机自启/退出；关闭隐藏到托盘。
 - [x] 可选开机自启（默认关闭），托盘菜单勾选；自启带 `--hidden`。
+- [x] 开机自启改为直接写 HKCU Run（当前 exe + `--hidden`），失败显示错误；不再依赖 tauri-plugin-autostart。
 - [x] 静音 Windows 系统通知 + 状态/范围/单任务订阅控制。
 - [x] GitHub Actions `windows-latest` 构建 MSI/NSIS，artifact 上传通过（run `48975624360`）。
 - [ ] **真机安装验收**（Windows 10/11，MSI 和 NSIS 至少各一台/一次）：
@@ -75,6 +76,7 @@
   - [ ] 关闭窗口到托盘；托盘左键列表；右键设置/退出。
   - [ ] 安装后重复启动客户端，只出现一个托盘/窗口，第二次启动聚焦已有任务列表。
   - [ ] 开机自启默认关闭，勾选后重启仍保持；取消勾选能清除。
+  - [ ] 注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Taskify` 指向当前 exe + `--hidden`；Task Manager Startup apps 未被禁用。
   - [ ] 系统通知：无声音、AppUserModelID 归属正确、点击通知后的行为可接受。
   - [ ] 应用/托盘图标在浅色/深色任务栏下都可辨认。
 - [ ] 自动更新（Tauri updater，需要签名和更新源）。
@@ -111,6 +113,7 @@
 
 - [ ] `taskifyd` 仍监听 `127.0.0.1:7420`，Windows 远程连接前必须改绑 Tailscale IP 并重启部署最新 server。
 - [ ] Windows 客户端安装包尚未完成真机验收；自动更新和代码签名未做。
+- [ ] 开机自启已改为直接写 HKCU Run，但 Windows 真机重启验证、Startup Apps 禁用场景和注册表路径过期场景仍未验收。
 - [ ] 通知 AUMID/静音只在开发逻辑上保证，需 Windows 安装版实测；开发模式会回退到 PowerShell 通知身份。
 - [ ] 托盘图标是透明底黑色单尺寸，极端深色任务栏下对比度待真机确认。
 - [ ] daemon 重启会终止运行中任务，之后标记 `lost`。

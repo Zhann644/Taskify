@@ -231,6 +231,11 @@ export default function App() {
         }),
       );
       unlisteners.push(
+        await listen<string>('taskify-error', (event) => {
+          setError(event.payload);
+        }),
+      );
+      unlisteners.push(
         await listen<string>('taskify-open-view', (event) => {
           if (event.payload === 'settings') {
             setError(null);

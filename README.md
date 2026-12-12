@@ -297,6 +297,8 @@ taskify --server prod ls
 - 左键打开任务列表，右键菜单打开设置/任务列表/开机自启/退出
 - 关闭窗口只是隐藏到托盘；退出走托盘菜单
 - 默认**不**开机自启，托盘菜单里可选开启
+- 自启写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Taskify` 值，命令为 `"当前 exe" --hidden`；失败会弹回设置页显示错误
+- 自启是隐藏到托盘，不是打开窗口；Windows 启动应用被禁用或注册表路径过期时会看起来“没效果”，off/on 一次可重写
 
 通知：
 

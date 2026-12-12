@@ -9,10 +9,11 @@ use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
+
+mod autostart;
 
 const KEYRING_SERVICE: &str = "taskify-desktop";
 const KEYRING_USER: &str = "server";
@@ -86,10 +87,6 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main(app, "tasks");
         }))
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--hidden"]),
-        ))
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             get_config,
@@ -141,7 +138,7 @@ pub fn run() {
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "打开任务列表", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
-    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart_enabled = autostart::is_enabled();
     let autostart = CheckMenuItem::with_id(
         app,
         "autostart",
@@ -172,14 +169,16 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "show" => show_main(app, "tasks"),
             "settings" => show_main(app, "settings"),
             "autostart" => {
-                let checked = autostart_for_event.is_checked().unwrap_or(false);
-                let result = if checked {
-                    app.autolaunch().disable()
-                } else {
-                    app.autolaunch().enable()
-                };
-                if result.is_ok() {
-                    let _ = autostart_for_event.set_checked(!checked);
+                let enabled = autostart::is_enabled();
+                let next = !enabled;
+                match autostart::set_enabled(next) {
+                    Ok(()) => {
+                        let _ = autostart_for_event.set_checked(next);
+                    }
+                    Err(error) => {
+                        let _ = app.emit("taskify-error", format!("开机自启设置失败: {error}"));
+                        show_main(app, "settings");
+                    }
                 }
             }
             "quit" => {

@@ -88,7 +88,37 @@ Push a change under `desktop/` or run the workflow manually.
 - Tray right click: 任务列表 / 设置 / 开机自启 / 退出.
 - A second launch is handed to the running instance (`tauri-plugin-single-instance`) and only focuses the list; it does not create a second tray, window or SSE connection.
 - Autostart is **off by default**; only the tray menu toggle changes it.
+- Autostart uses the current user's registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Taskify`, command `"<current Taskify.exe>" --hidden`. No admin rights are required.
+- The tray checkmark is derived from the actual registry entry and current exe path; it is not just local UI state.
+- If enabling/disabling fails, the client opens Settings and shows the registry error instead of silently ignoring it.
 - Autostart launches with `--hidden`, so the window starts in the tray. A manual second launch still shows the existing window.
+
+### Verifying autostart on Windows
+
+```powershell
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Taskify
+```
+
+Expected value:
+
+```text
+"C:\...\Taskify.exe" --hidden
+```
+
+Also check:
+
+- Task Manager → Startup apps → Taskify is enabled
+- Windows Settings → Apps → Startup
+- After reboot: Task Manager → Details → `Taskify.exe` (window intentionally hidden, look in the tray)
+- Tray menu → 开机自启 should show a checkmark
+
+Common reasons it can still look like “no effect”:
+
+- Windows Startup Apps has Taskify disabled.
+- The registry value points to an old install path; toggle 开机自启 off/on once to rewrite it.
+- Taskify was already running, so the autostart launch is handed to the existing instance (single-instance).
+- The app started hidden in the tray; the transparent black tray mark can be hard to spot on a dark taskbar.
+- A developer build was recompiled/moved; re-toggle so the registry points to the new exe.
 
 ## Notifications
 
