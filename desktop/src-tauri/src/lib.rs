@@ -219,7 +219,7 @@ fn notify(title: String, body: String) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn notify_impl(title: String, body: String) -> Result<(), String> {
-    use tauri_winrt_notification::{Duration as ToastDuration, Sound, Toast};
+    use tauri_winrt_notification::{Duration as ToastDuration, Toast};
 
     let make = |app_id: &str| {
         Toast::new(app_id)
@@ -620,18 +620,20 @@ async fn list_directories(
     hidden: bool,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-    if let Some(path) = path.as_deref().filter(|value| !value.trim().is_empty()) {
-        serializer.append_pair("path", path);
-    }
-    if hidden {
-        serializer.append_pair("hidden", "1");
-    }
-    let query = serializer.finish();
-    let route = if query.is_empty() {
-        "/v1/fs".to_string()
-    } else {
-        format!("/v1/fs?{query}")
+    let route = {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(path) = path.as_deref().filter(|value| !value.trim().is_empty()) {
+            serializer.append_pair("path", path);
+        }
+        if hidden {
+            serializer.append_pair("hidden", "1");
+        }
+        let query = serializer.finish();
+        if query.is_empty() {
+            "/v1/fs".to_string()
+        } else {
+            format!("/v1/fs?{query}")
+        }
     };
     api_json(&app, state.inner(), reqwest::Method::GET, &route, None).await
 }
