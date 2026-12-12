@@ -260,7 +260,7 @@ function registerRun(program: Command): void {
         command = [...unit.command, ...args];
         useShell = options.argv ? false : options.shell ?? unit.shell;
         taskName = options.name ?? unit.manifest.name;
-        cwd = options.cwd ? resolvePath(options.cwd) : unit.cwd ?? undefined;
+        cwd = options.cwd ? resolvePath(options.cwd) : unit.cwd ?? process.cwd();
         timeoutMs = options.timeout !== undefined ? parseDuration(options.timeout) : unit.timeoutMs ?? undefined;
         env = { ...(unit.manifest.env ?? {}), ...parseEnvPairs(options.env) };
         cols = parseRange(options.cols ?? unit.manifest.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS);

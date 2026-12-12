@@ -315,7 +315,7 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 - CLI `unit list/show` 走 API；`run --unit` 拉取定义后应用 CLI 覆盖项并创建任务。
 - `command` 为字符串时默认 shell；数组默认 argv；省略时用 `./run.sh`。
 - `command` 数组支持运行后追加参数：`taskify run --unit git-push-retry -- origin main`。
-- `cwd` 相对 unit 目录解析；省略时使用普通 `run` 的默认目录（daemon 当前目录），不强制切到 unit 目录。
+- `cwd` 相对 unit 目录解析；省略时按普通 run 处理：CLI 使用当前目录，GUI 留空则用 daemon 默认目录。
 - `name` 省略时使用普通 `run` 的命令派生名称，不强制使用 unit key。
 - `timeout` 省略时使用普通 `run` 的默认值（不超时）。
 - 其他未填写字段都不覆盖普通 run 的默认参数；unit 只是参数补丁。

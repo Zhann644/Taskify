@@ -89,7 +89,7 @@ taskify run --unit git-push-retry -- origin main   # 额外参数 append 给命�
 | `name` | 任务显示名；不写时按普通 `run` 从命令生成，写了才覆盖 |
 | `description` | `unit list` 展示用 |
 | `command` | shell 字符串或 argv 数组；省略时用 `./run.sh` |
-| `cwd` | 相对 unit 目录解析；省略时用普通 `run` 的默认目录（daemon 当前目录） |
+| `cwd` | 相对 unit 目录解析；省略时按普通 `run`：CLI 用当前目录，GUI 留空则用 daemon 默认目录 |
 | `env` | 额外环境变量 |
 | `shell` | 是否强制 shell |
 | `timeout` | `30s`/`10m`/`6h`，数字表示毫秒；省略则用普通 run 的默认（不超时） |
