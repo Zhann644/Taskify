@@ -58,6 +58,22 @@ export interface CreateTaskRequest {
   backend?: BackendPreference;
 }
 
+/** One directory in a remote filesystem listing. */
+export interface FsEntry {
+  name: string;
+  path: string;
+  hidden: boolean;
+}
+
+/** Token-protected directory listing used by the desktop directory picker. */
+export interface FsListing {
+  path: string;
+  parent: string | null;
+  home: string;
+  entries: FsEntry[];
+  truncated: boolean;
+}
+
 export interface ServerInfo {
   version: string;
   node: string;

@@ -331,12 +331,16 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 - 所有 UI 图标为统一 `Icon` 组件输出的内联 SVG（24 viewBox、stroke、16/18px），不使用 emoji 或字符图标；任务行约 52px，控件保持紧凑。
 - 应用图标为黑底白色圆角方框+对勾；托盘为透明底黑色同款 mark；`cd desktop && npm run icons` 生成 32x32.png、128x128.png、多尺寸 icon.ico 与 tray-icon.png。
 - 新建任务/运行 unit、attach 终端、stop、ack；签收/清空使用自定义确认框。
+- 任务行对已结束任务提供「查看输出」：通过 `GET /v1/tasks/:id/logs` 读取最后 512 KiB，在只读 xterm 中渲染，支持滚动/复制；不调用 attach（非 running 会 409），也不恢复详情页。
+- Unit 选择使用自定义 listbox（方向键/Enter/Esc、点击外部关闭、SVG 选中态），不使用原生 select。命令输入使用自写等宽 `CodeEditor`（Tab 插入 2 空格、Shift+Tab 反缩进、Enter 保持当前行缩进、Ctrl+Enter 提交）。
+- 服务器工作目录使用自定义目录选择器：调用 token 保护的 `/v1/fs` 浏览 daemon 主机目录，提供面包屑、上级、隐藏目录开关、内联新建文件夹；表单里只读展示已选路径，空值表示 daemon 默认目录。Unit 的 cwd 会预填且可修改。
+- 单实例由 `tauri-plugin-single-instance` 保证：第二次启动只聚焦已有窗口并切到任务列表，不创建第二个托盘、窗口或 SSE 连接；开机自启仍带 `--hidden`，手动第二次启动会显示主窗口。
 - 托盘：透明底黑色图标，左键任务列表，右键任务列表/设置/开机自启/退出；关闭窗口隐藏到托盘。
 - 开机自启默认关闭，仅托盘菜单勾选；自启时带 `--hidden`。
 - 任务状态通知：状态、范围（全部/仅订阅）和单任务铃铛控制；静音 Windows toast。
 - SSE 断线重连带 `Last-Event-ID`；5s 轮询兜底。
 - GitHub Actions `windows-latest` 直接 `npm run tauri build` 构建 MSI/NSIS。
-- 还没有自动更新、日志/详情页、unit 编辑 UI。
+- 还没有自动更新、任务详情/元数据页、unit 编辑 UI。
 
 ---
 
@@ -370,8 +374,16 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 | GET | `/v1/events?task=&types=` | SSE 事件订阅（支持 Last-Event-ID） |
 | GET | `/v1/units` | 服务端 unit 列表（管理员 token） |
 | GET | `/v1/units/:name` | 服务端 unit 详情（管理员 token） |
+| GET | `/v1/fs?path=&hidden=1` | 浏览 daemon 主机目录（管理员 token，仅目录） |
+| POST | `/v1/fs/mkdir` | 新建一级目录（管理员 token） |
 | GET | `/v1/info` | 版本、平台、PTY 能力、任务计数 |
 | POST | `/v1/admin/shutdown` | 关闭 daemon |
+
+目录浏览 API（桌面端目录选择器使用）：
+
+- `GET /v1/fs?path=<绝对路径或~>&hidden=1`：默认 daemon home；`~`/`~/...` 和绝对路径均支持；返回 `{ path, parent, home, entries: [{ name, path, hidden }], truncated }`。只返回目录，默认过滤点文件；单次最多 500 项，超过时 `truncated=true`。
+- `POST /v1/fs/mkdir`：接受 `{ parent, name }` 或 `{ path }`，只创建一级目录。`name` 不能为空，不能含 `/`、`\`、`..`，长度不超过 255；返回 `{ ok: true, path }`。
+- 错误：非法/不存在/非目录/父目录缺失为 `400`，权限不足为 `403`，重名冲突为 `409`。任务级 token 无权访问，必须管理员 token。
 
 创建任务请求：
 
@@ -678,6 +690,7 @@ src/
 │   ├── auth.ts              # 管理员 token / 任务级 token
 │   ├── event-bus.ts         # 事件发布、订阅、回放环
 │   ├── units.ts             # 服务端 ~/.taskify/units 解析与 API 数据
+│   ├── fs.ts                # /v1/fs 目录浏览与一级目录创建（路径/名称校验）
 │   ├── session-manager.ts   # 生命周期、并发、超时、状态更新、广播
 │   ├── backends/
 │   │   ├── types.ts         # Backend / TaskHandle 接口
@@ -715,6 +728,7 @@ desktop/                     # Windows 客户端
 | --- | --- | --- |
 | 单元 | Store 原子写/恢复、环形缓冲裁剪、ID、配置优先级、server unit 解析、参数校验 | 纯函数，快 |
 | 集成 | 临时目录起进程内 server（pipe backend），用 `fetch` 走完整 API；`sh -c 'echo hi; exit 3'` 验证状态与退出码 | 不依赖 PTY |
+| FS API | 临时目录验证目录列表、隐藏项、默认 home、创建一级目录、非法名称/相对路径/缺失目录、重名冲突、权限 403、500 项上限 | 管理员 token；无 PTY 依赖 |
 | WS | 用 `ws` 客户端连 attach，验证 hello/回放/输入/关闭不杀任务 | pipe backend 即可 |
 | Windows | `cd desktop && npm run build`，GitHub Actions 跑 Tauri/MSI/NSIS | Vite/TypeScript；Tauri 在 windows-latest 构建 |
 | E2E | `npm run build` 后 spawn `node dist/index.js ...` 黑盒 | 覆盖 bin 与参数解析 |
@@ -751,7 +765,7 @@ desktop/                     # Windows 客户端
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，50 个用例通过（单元 + 进程内 API/WebSocket 集成）
+- 测试：vitest 5.1.2，60 个用例通过（单元 + 进程内 API/WebSocket/FS 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 

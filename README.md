@@ -276,11 +276,20 @@ taskify --server prod ls
 主窗口只有任务列表：
 
 - **任务列表**：状态、任务名、时间、终端/停止/签收、单任务通知铃铛
+- **已结束任务**：额外提供「查看输出」，用 `task_logs` 读取最后 512 KiB 日志并在只读 xterm 中展示，可滚动/复制，不走 attach
 
 设置不是整页，而是从头部齿轮或托盘打开的居中弹窗（约 560px 宽、最大 80vh，内部滚动；Esc、关闭按钮或点遮罩关闭；焦点锁定并在关闭后归还），包含服务器 URL、token 和任务通知订阅。
 
+新建任务弹窗：
+
+- Unit 使用自定义 listbox（方向键/Enter/Esc、点击外部关闭、SVG 选中态），不用原生 select
+- 服务器工作目录通过自定义目录选择器浏览 daemon 主机（`/v1/fs`），支持隐藏目录、面包屑、上级、新建文件夹，表单中只读展示已选路径
+- 命令使用等宽终端风格编辑器：Tab 缩进 2 空格、Shift+Tab 反缩进、Enter 保持缩进、Ctrl+Enter 提交
+
 - 所有图标为内联 SVG（统一 24 viewBox、stroke、16/18px），不使用 emoji 或字符图标
 - 应用图标黑底白色圆角方框+对勾；托盘透明底黑色同款 mark；`cd desktop && npm run icons` 重新生成
+- 单实例：第二次启动只聚焦已有窗口/任务列表，不创建第二个托盘或 SSE 连接；开机自启 `--hidden` 行为不变
+- 目录选择器使用 `/v1/fs`，需要与最新 server 同步部署
 
 托盘：
 
@@ -299,8 +308,9 @@ taskify --server prod ls
 其他：
 
 - Rust 侧负责 HTTP / SSE / WebSocket，admin token 存 Windows Credential Manager，不进入 webview
-- 新建任务时可直接选 server-side unit；不再单独做 unit 页面
+- 新建任务时可直接选 server-side unit；Unit 列表和远端目录浏览都走 token 保护的 API，不单独做 unit 管理页
 - 签收/清空配置使用自定义确认框，不用浏览器 `confirm`
+- 单实例插件保证重复点击不会出现两个托盘
 
 构建：
 
@@ -345,7 +355,7 @@ npm test
 npm run build
 ```
 
-当前测试：50 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、server 端 unit 解析/API、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
+当前测试：60 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、server 端 unit 解析/API、FS 目录浏览/创建 API、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

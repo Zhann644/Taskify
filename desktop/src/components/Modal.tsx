@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 
 const FOCUSABLE = [
   'a[href]',
@@ -30,6 +31,7 @@ interface ModalProps {
   closeOnEscape?: boolean;
   closeOnBackdrop?: boolean;
   trapFocus?: boolean;
+  ariaHidden?: boolean;
 }
 
 /**
@@ -48,6 +50,7 @@ export function Modal({
   closeOnEscape = true,
   closeOnBackdrop = true,
   trapFocus = true,
+  ariaHidden = false,
 }: ModalProps) {
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeRef = useRef(onClose);
@@ -75,6 +78,8 @@ export function Modal({
       if (modalStack[modalStack.length - 1] !== token) return;
 
       if (event.key === 'Escape' && closeOnEscape) {
+        const target = event.target;
+        if (target instanceof Element && target.closest('[data-modal-escape]')) return;
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
@@ -119,14 +124,17 @@ export function Modal({
       const index = modalStack.indexOf(token);
       if (index >= 0) modalStack.splice(index, 1);
       if (previous && document.contains(previous)) {
-        window.requestAnimationFrame(() => {
-          if (document.contains(previous)) previous.focus({ preventScroll: true });
-        });
+        const insideAnotherModal = previous.closest('.modal') !== null;
+        if (insideAnotherModal || modalStack.length === 0) {
+          window.requestAnimationFrame(() => {
+            if (document.contains(previous)) previous.focus({ preventScroll: true });
+          });
+        }
       }
     };
   }, [autoFocus, closeOnEscape, initialFocusRef, trapFocus]);
 
-  return (
+  return createPortal(
     <div
       className={backdropClassName ? `modal-backdrop ${backdropClassName}` : 'modal-backdrop'}
       onMouseDown={(event) => {
@@ -140,11 +148,13 @@ export function Modal({
         className={className ? `modal ${className}` : 'modal'}
         role="dialog"
         aria-modal="true"
+        aria-hidden={ariaHidden || undefined}
         aria-labelledby={labelledBy}
         tabIndex={-1}
       >
         {children}
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }

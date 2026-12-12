@@ -4,6 +4,7 @@ import { backend, errorMessage, isTauriRuntime } from './api';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { CreateTaskModal } from './components/CreateTaskModal';
 import { Icon, type IconName } from './components/Icon';
+import { OutputPanel } from './components/OutputPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { TerminalPanel } from './components/TerminalPanel';
 import type {
@@ -92,6 +93,7 @@ export default function App() {
   const [units, setUnits] = useState<UnitSummary[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [terminalTask, setTerminalTask] = useState<Task | null>(null);
+  const [outputTask, setOutputTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
@@ -346,6 +348,7 @@ export default function App() {
     setTasks([]);
     setUnits([]);
     setTerminalTask(null);
+    setOutputTask(null);
     setEventsStatus('offline');
     openSettings();
   };
@@ -398,7 +401,8 @@ export default function App() {
         : '事件断开'
     : '未连接';
 
-  const modalOpen = settingsOpen || showCreate || terminalTask !== null || confirm !== null;
+  const modalOpen =
+    settingsOpen || showCreate || terminalTask !== null || outputTask !== null || confirm !== null;
 
   return (
     <div className="app">
@@ -522,16 +526,27 @@ export default function App() {
                   )}
 
                   {task.status !== 'running' && (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="签收任务"
-                      aria-label="签收任务"
-                      onClick={() => confirmAck(task)}
-                      disabled={busy}
-                    >
-                      <Icon name="check" size={16} />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="查看输出"
+                        aria-label="查看输出"
+                        onClick={() => setOutputTask(task)}
+                      >
+                        <Icon name="fileText" size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="签收任务"
+                        aria-label="签收任务"
+                        onClick={() => confirmAck(task)}
+                        disabled={busy}
+                      >
+                        <Icon name="check" size={16} />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -570,6 +585,8 @@ export default function App() {
           onClose={() => setTerminalTask(null)}
         />
       )}
+
+      {outputTask && <OutputPanel task={outputTask} onClose={() => setOutputTask(null)} />}
 
       {confirm && (
         <ConfirmDialog

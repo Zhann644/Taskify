@@ -1,5 +1,5 @@
 import { isTerminalStatus } from '../shared/protocol';
-import type { CreateTaskRequest, ServerInfo, Task, TaskStateUpdate } from '../shared/types';
+import type { CreateTaskRequest, FsListing, ServerInfo, Task, TaskStateUpdate } from '../shared/types';
 import type { UnitDetail, UnitSummary } from '../shared/units';
 
 export class ApiError extends Error {
@@ -79,6 +79,19 @@ export class ApiClient {
   async getUnit(name: string): Promise<UnitDetail> {
     const response = await this.request<{ unit: UnitDetail }>('GET', `/v1/units/${encodeURIComponent(name)}`);
     return response.unit;
+  }
+
+  async listDirectories(path?: string | null, hidden = false): Promise<FsListing> {
+    const params = new URLSearchParams();
+    if (path) params.set('path', path);
+    if (hidden) params.set('hidden', '1');
+    const suffix = params.size > 0 ? `?${params.toString()}` : '';
+    return this.request<FsListing>('GET', `/v1/fs${suffix}`);
+  }
+
+  async createDirectory(input: { parent: string; name: string } | { path: string }): Promise<string> {
+    const response = await this.request<{ path: string }>('POST', '/v1/fs/mkdir', input);
+    return response.path;
   }
 
   async listTasks(query: ListTasksQuery = {}): Promise<Task[]> {

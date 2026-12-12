@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   ConfigView,
   CreateTaskRequest,
+  FsListing,
   LogChunk,
   ServerInfo,
   Task,
@@ -32,6 +33,11 @@ export const backend = {
 
   listUnits: () => invoke<UnitSummary[]>('list_units'),
   getUnit: (name: string) => invoke<UnitDetail>('get_unit', { name }),
+
+  listDirectories: (path: string | null, hidden: boolean) =>
+    invoke<FsListing>('list_directories', { path, hidden }),
+  createDirectory: (parent: string, name: string) =>
+    invoke<string>('create_directory', { parent, name }),
 
   startEvents: () => invoke<void>('start_events'),
   stopEvents: () => invoke<void>('stop_events'),

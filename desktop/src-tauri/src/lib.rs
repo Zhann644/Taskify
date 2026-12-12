@@ -81,6 +81,11 @@ impl AppState {
 
 pub fn run() {
     tauri::Builder::default()
+        // Must be the first plugin: a second process hands off to this instance
+        // and exits before it can create a tray icon, SSE loop or window.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main(app, "tasks");
+        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
@@ -101,6 +106,8 @@ pub fn run() {
             kill_task,
             list_units,
             get_unit,
+            list_directories,
+            create_directory,
             start_events,
             stop_events,
             attach_open,
@@ -196,7 +203,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn show_main(app: &AppHandle, view: &str) {
+fn show_main<R: tauri::Runtime>(app: &AppHandle<R>, view: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -604,6 +611,47 @@ async fn get_unit(app: AppHandle, name: String) -> Result<Value, String> {
     )
     .await?;
     Ok(value.get("unit").cloned().unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+async fn list_directories(
+    app: AppHandle,
+    path: Option<String>,
+    hidden: bool,
+) -> Result<Value, String> {
+    let state = app.state::<AppState>();
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(path) = path.as_deref().filter(|value| !value.trim().is_empty()) {
+        serializer.append_pair("path", path);
+    }
+    if hidden {
+        serializer.append_pair("hidden", "1");
+    }
+    let query = serializer.finish();
+    let route = if query.is_empty() {
+        "/v1/fs".to_string()
+    } else {
+        format!("/v1/fs?{query}")
+    };
+    api_json(&app, state.inner(), reqwest::Method::GET, &route, None).await
+}
+
+#[tauri::command]
+async fn create_directory(app: AppHandle, parent: String, name: String) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let value = api_json(
+        &app,
+        state.inner(),
+        reqwest::Method::POST,
+        "/v1/fs/mkdir",
+        Some(json!({ "parent": parent, "name": name })),
+    )
+    .await?;
+    value
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "create directory: server did not return a path".to_string())
 }
 
 fn emit_events_status(app: &AppHandle, status: &str, message: Option<String>) {

@@ -8,8 +8,11 @@ Windows desktop client for Taskify, built with Tauri 2 + React + xterm.js.
 - Settings as a centred modal, never a second full page
 - Create tasks or run server-side units
 - Attach to a running PTY in an xterm.js terminal
+- Read-only output history for finished tasks (logs, not attach)
+- Custom Unit listbox, remote directory picker and terminal-style command editor
 - Tray icon: open list/settings, optional autostart, quit
 - Close window to tray instead of quitting
+- Single instance: a second launch focuses the existing window, no duplicate tray or SSE
 - Silent Windows toast notifications for task status changes
 - Notification control: all tasks vs subscribed only, status checkboxes, per-task bell
 - Custom confirm dialog for ack/clear (no browser `confirm`)
@@ -22,10 +25,13 @@ The Rust side owns the HTTP, SSE and WebSocket connections. The webview never re
 - The main window is only the task list. Settings is a centred overlay opened from the header gear or the tray menu.
 - Settings is about 560px wide, capped at 80vh, with an internally scrolling body. Escape, the close button, or clicking the backdrop closes it; focus is trapped inside and restored to the opener.
 - Controls are compact: 32px buttons/inputs, 16px custom radio/checkbox, 52px task rows, 1px borders, 6-9px radii.
+- Running tasks keep the attach terminal. Finished tasks get a read-only output modal that reads the last 512 KiB through `task_logs`, renders it in xterm, supports scrolling/copy and never opens an attach socket.
+- The create dialog uses a custom Unit listbox (arrow keys, Enter, Escape, outside click, SVG check), a terminal-styled `CodeEditor` (Tab/Shift+Tab/Enter indentation, Ctrl+Enter submit) and a remote directory picker. The picker browses the daemon host through the token-protected `/v1/fs` API, supports hidden entries and inline folder creation, and keeps the cwd read-only in the form.
 - Every icon comes from the shared inline-SVG `Icon` component (24x24 viewBox, stroke drawing, 16/18px sizes). No emoji or character glyphs.
 - App icon: black rounded tile with a white rounded-square check mark.
 - Tray icon: transparent background with the same mark in black. Left click opens the list; right click opens 任务列表 / 设置 / 开机自启 / 退出.
 - Regenerate all icon assets with `npm run icons` (writes `32x32.png`, `128x128.png`, a 7-size `icon.ico`, and `tray-icon.png` under `src-tauri/icons/`).
+- The directory picker requires a daemon with the `/v1/fs` endpoint; deploy the matching server and client together.
 
 ## Requirements
 
@@ -80,8 +86,9 @@ Push a change under `desktop/` or run the workflow manually.
 - Closing the window hides it to the tray; use tray → 退出 to quit.
 - Tray left click: task list.
 - Tray right click: 任务列表 / 设置 / 开机自启 / 退出.
+- A second launch is handed to the running instance (`tauri-plugin-single-instance`) and only focuses the list; it does not create a second tray, window or SSE connection.
 - Autostart is **off by default**; only the tray menu toggle changes it.
-- Autostart launches with `--hidden`, so the window starts in the tray.
+- Autostart launches with `--hidden`, so the window starts in the tray. A manual second launch still shows the existing window.
 
 ## Notifications
 
@@ -111,8 +118,12 @@ No TLS is used; Tailscale/WireGuard provides the encrypted link. The token preve
 Implemented:
 
 - task list / create / attach / stop / ack
-- server-side units in the create dialog
+- read-only output history for finished tasks
+- server-side units with a custom listbox in the create dialog
+- remote directory picker (`/v1/fs`) with inline folder creation
+- terminal-style command editor
 - settings modal with focus management and compact controls
+- single-instance guard
 - inline-SVG icon set and regenerated app/tray icons
 - tray, close-to-tray, optional autostart
 - silent status notifications with subscription controls
@@ -121,7 +132,7 @@ Implemented:
 
 Not yet:
 
-- log viewer / task detail page
+- task detail / metadata page
 - auto-update
 - unit editing UI
 - installer code signing

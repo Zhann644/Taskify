@@ -40,6 +40,20 @@ export interface CreateTaskRequest {
   backend?: BackendPreference;
 }
 
+export interface FsEntry {
+  name: string;
+  path: string;
+  hidden: boolean;
+}
+
+export interface FsListing {
+  path: string;
+  parent: string | null;
+  home: string;
+  entries: FsEntry[];
+  truncated: boolean;
+}
+
 export interface UnitManifest {
   name?: string;
   description?: string;

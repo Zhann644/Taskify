@@ -25,6 +25,7 @@ import type { BackendPreference, CreateTaskRequest, ServerEvent, ServerInfo, Tas
 import { VERSION } from '../shared/version';
 import { Auth, type Principal } from './auth';
 import { EventBus, matchesFilter } from './event-bus';
+import { createDirectory, listDirectories } from './fs';
 import { SessionManager } from './session-manager';
 import { Store } from './store';
 import { UnitStore } from './units';
@@ -204,6 +205,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: Ser
     if (method !== 'GET') throw methodNotAllowed(method, path);
     requireAdmin(principal);
     sendJson(res, 200, { unit: ctx.units.get(unitMatch[1] as string) });
+    return;
+  }
+
+  if (path === '/v1/fs') {
+    if (method !== 'GET') throw methodNotAllowed(method, path);
+    requireAdmin(principal);
+    const listing = listDirectories(url.searchParams.get('path'), isTruthy(url.searchParams.get('hidden')));
+    sendJson(res, 200, listing);
+    return;
+  }
+
+  if (path === '/v1/fs/mkdir') {
+    if (method !== 'POST') throw methodNotAllowed(method, path);
+    requireAdmin(principal);
+    sendJson(res, 201, { ok: true, path: createDirectory(await readJson(req)) });
     return;
   }
 

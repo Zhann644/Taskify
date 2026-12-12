@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { backend, errorMessage } from '../api';
 import type { AttachEvent } from '../types';
+import { TERMINAL_FONT_FAMILY, TERMINAL_THEME } from '../terminalTheme';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 
@@ -57,23 +58,10 @@ export function TerminalPanel({ taskId, taskName, readOnly, onClose }: TerminalP
       terminal = new Terminal({
         cursorBlink: true,
         fontSize: 13,
-        fontFamily: '"Cascadia Mono", "JetBrains Mono", Consolas, monospace',
+        fontFamily: TERMINAL_FONT_FAMILY,
         scrollback: 10_000,
         disableStdin: readOnly,
-        theme: {
-          background: '#080808',
-          foreground: '#eeeeee',
-          cursor: '#ffffff',
-          selectionBackground: '#55555588',
-          black: '#1a1a1a',
-          red: '#d0d0d0',
-          green: '#b8b8b8',
-          yellow: '#c8c8c8',
-          blue: '#a8a8a8',
-          magenta: '#b0b0b0',
-          cyan: '#c0c0c0',
-          white: '#f5f5f5',
-        },
+        theme: TERMINAL_THEME,
       });
       fitAddon = new FitAddon();
       terminal.loadAddon(fitAddon);
