@@ -177,6 +177,24 @@ describe('taskify HTTP API', () => {
     expect(done.message).toContain('timed out');
   });
 
+  it('sends enter as LF for pipe backend input', async () => {
+    const task = await client.createTask({
+      name: 'pipe-input',
+      command: ['sh', '-c', 'read x; echo "GOT:$x"'],
+    });
+    await client.input(task.id, 'hello', true);
+
+    const done = await waitFor(() => client.getTask(task.id), (value) => value.status !== 'running');
+    expect(done.status).toBe('exited');
+    expect(done.exitCode).toBe(0);
+
+    const log = await waitFor(
+      () => client.getLogs(task.id, { tail: 64 * 1024 }),
+      (value) => value.data.toString().includes('GOT:hello'),
+    );
+    expect(log.data.toString()).toContain('GOT:hello');
+  });
+
   it('removes finished tasks and their logs', async () => {
     const task = await client.createTask({ name: 'remove-me', command: ['sh', '-c', 'echo bye'] });
     await waitFor(() => client.getTask(task.id), (value) => value.status !== 'running');

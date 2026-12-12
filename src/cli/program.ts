@@ -13,7 +13,7 @@ import {
   saveConfig,
   setConfigValue,
 } from '../client/config';
-import { DEFAULT_HOST, DEFAULT_PORT, MAX_CONCURRENT_TASKS, stateDir, tokenFile } from '../shared/paths';
+import { DEFAULT_HOST, DEFAULT_PORT, MAX_CONCURRENT_TASKS, OUTPUT_RING_BYTES, stateDir, tokenFile } from '../shared/paths';
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
@@ -27,6 +27,7 @@ import {
 import type { BackendPreference, CreateTaskRequest, Task, TaskStateUpdate } from '../shared/types';
 import { VERSION } from '../shared/version';
 import { createTaskifyServer } from '../server/server';
+import { attachTask } from './attach';
 import { UsageError, usageError } from './errors';
 import * as out from './output';
 
@@ -58,6 +59,7 @@ interface RunOptions {
   rows: string;
   backend: string;
   wait?: boolean;
+  attach?: boolean;
 }
 
 interface LsOptions {
@@ -123,6 +125,7 @@ export function buildProgram(): Command {
   registerLs(program);
   registerStatus(program);
   registerLogs(program);
+  registerAttach(program);
   registerSend(program);
   registerUpdate(program);
   registerEvents(program);
@@ -216,13 +219,16 @@ function registerRun(program: Command): void {
     .option('--cols <n>', 'PTY columns', String(DEFAULT_COLS))
     .option('--rows <n>', 'PTY rows', String(DEFAULT_ROWS))
     .option('--backend <mode>', 'auto|pty|pipe', 'auto')
+    .option('--attach', 'attach immediately after creating the task')
     .option('--wait', 'wait for the task to finish and exit with its code')
     .action(async (commandArgs: string[] | undefined, options: RunOptions) => {
       const args = commandArgs ?? [];
       if (args.length === 0) usageError('run requires a command, e.g. taskify run -- npm run dev');
       if (options.argv && options.shell) usageError('--shell and --argv cannot be used together');
+      if (options.attach && options.wait) usageError('--attach and --wait cannot be used together');
 
       const globalOptions = program.opts<GlobalOptions>();
+      if (options.attach && globalOptions.json) usageError('--attach cannot be combined with --json');
       const client = clientFor(program);
       const timeoutMs = parseDuration(options.timeout);
       // 单个参数通常是用户引号包住的 shell 表达式（含 &&、|、重定向等）；
@@ -241,6 +247,13 @@ function registerRun(program: Command): void {
       };
 
       let task = await client.createTask(request);
+
+      if (options.attach) {
+        process.stdout.write(`${out.bold(task.id)} ${task.name} (${task.status}, ${task.mode})\n`);
+        await attachTask(client, task.id, { readOnly: false, replayBytes: 65536 });
+        return;
+      }
+
       if (options.wait) task = await waitForTask(client, task.id);
 
       if (globalOptions.json) {
@@ -365,13 +378,27 @@ function registerLogs(program: Command): void {
     });
 }
 
+function registerAttach(program: Command): void {
+  program
+    .command('attach')
+    .description('attach to a running task terminal (Ctrl-] detaches)')
+    .argument('<id>', 'task id')
+    .option('--read-only', 'view only; do not send input or resize')
+    .option('--tail <bytes>', 'replay tail bytes from the output ring', '65536')
+    .action(async (id: string, options: { readOnly?: boolean; tail: string }) => {
+      const client = clientFor(program);
+      const replayBytes = parseRange(options.tail, 'tail', 0, OUTPUT_RING_BYTES, 65536);
+      await attachTask(client, id, { readOnly: options.readOnly === true, replayBytes });
+    });
+}
+
 function registerSend(program: Command): void {
   program
     .command('send')
     .description('write input to a running task')
     .argument('<id>', 'task id')
     .argument('[data...]', 'input data')
-    .option('--enter', 'append a carriage return')
+    .option('--enter', 'submit the input (CR for pty, LF for pipe)')
     .action(async (id: string, data: string[] | undefined, options: SendOptions) => {
       const text = (data ?? []).join(' ');
       if (text.length === 0 && options.enter !== true) usageError('send requires data or --enter');

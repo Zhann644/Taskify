@@ -73,6 +73,7 @@ interface Session {
   removed: boolean;
   finished: boolean;
   updateTimes: number[];
+  outputListeners: Set<(chunk: Buffer) => void>;
 }
 
 const KILL_ESCALATION_MS = 5000;
@@ -219,6 +220,7 @@ export class SessionManager {
       removed: false,
       finished: false,
       updateTimes: [],
+      outputListeners: new Set(),
     };
 
     this.sessions.set(id, session);
@@ -231,6 +233,14 @@ export class SessionManager {
     handle.onData((chunk) => {
       session.ring.push(chunk);
       session.log.write(chunk);
+      for (const listener of session.outputListeners) {
+        try {
+          listener(chunk);
+        } catch {
+          // 订阅者（例如已断开的 attach 客户端）异常不能影响任务输出。
+          session.outputListeners.delete(listener);
+        }
+      }
     });
     handle.onError((error) => {
       this.finalize(id, { exitCode: null, signal: null }, `spawn failed: ${error.message}`);
@@ -336,12 +346,35 @@ export class SessionManager {
     return task;
   }
 
+  /**
+   * attach 输出流：在同一次同步调用里取环形缓冲快照并注册监听器，
+   * 避免「快照之后、订阅之前」的输出丢失。
+   */
+  attachOutput(
+    id: string,
+    replayBytes: number,
+    listener: (chunk: Buffer) => void,
+  ): { task: Task; replay: Buffer; unsubscribe: () => void } {
+    const session = this.requireRunningSession(id);
+    const replay = session.ring.toBuffer(Math.max(0, replayBytes));
+    session.outputListeners.add(listener);
+    return {
+      task: session.task,
+      replay,
+      unsubscribe: () => {
+        session.outputListeners.delete(listener);
+      },
+    };
+  }
+
   input(id: string, data: string, enter = false): number {
     const session = this.requireRunningSession(id);
     if (typeof data !== 'string') {
       throw new AppError(400, errorCodes.badRequest, 'data must be a string');
     }
-    const payload = enter && !data.endsWith('\n') ? `${data}\r` : data;
+    const alreadyTerminated = /[\r\n]$/.test(data);
+    const terminator = session.task.mode === 'pty' ? '\r' : '\n';
+    const payload = enter && !alreadyTerminated ? `${data}${terminator}` : data;
     const size = Buffer.byteLength(payload, 'utf8');
     if (size > INPUT_MAX_BYTES) {
       throw new AppError(400, errorCodes.badRequest, `input exceeds ${INPUT_MAX_BYTES} bytes`);
@@ -352,10 +385,16 @@ export class SessionManager {
 
   resize(id: string, cols: number, rows: number): void {
     const session = this.requireRunningSession(id);
-    session.handle.resize(
-      ensureInteger(cols, 'cols', MIN_COLS, MAX_COLS, session.task.cols),
-      ensureInteger(rows, 'rows', MIN_ROWS, MAX_ROWS, session.task.rows),
-    );
+    const nextCols = ensureInteger(cols, 'cols', MIN_COLS, MAX_COLS, session.task.cols);
+    const nextRows = ensureInteger(rows, 'rows', MIN_ROWS, MAX_ROWS, session.task.rows);
+    session.handle.resize(nextCols, nextRows);
+    if (session.task.cols !== nextCols || session.task.rows !== nextRows) {
+      session.task.cols = nextCols;
+      session.task.rows = nextRows;
+      session.task.revision += 1;
+      session.task.updatedAt = new Date().toISOString();
+      this.store.upsert(session.task);
+    }
   }
 
   signal(id: string, signal: string, escalate = true): Task {

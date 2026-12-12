@@ -5,22 +5,24 @@
 ## 当前状态
 
 - M1 已实现：daemon/CLI、PTY/pipe 会话、日志保留、数字任务 ID、`ack` 签收、任务自更新、SSE 事件与回放、任务 token、systemd reload。
-- 测试：35 个用例通过（单元 + 进程内 API 集成）。
+- M2 attach/detach 已实现：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach；真实终端验收待做。
+- 测试：40 个用例通过（单元 + 进程内 API/WebSocket 集成）。
 - 运行环境：系统级 `taskifyd.service`（`User=zhann`，监听 `127.0.0.1:7420`），实测 `ptyAvailable=true`。
 
 ## P0：下一步优先做
 
-### 1. attach / detach（M2）
+### 1. attach / detach（已实现，待真机验收）
 
-- [ ] `GET /v1/tasks/:id/attach` WebSocket：hello 帧、环形缓冲回放、实时输出。
-- [ ] 客户端 raw mode；`Ctrl-]` detach；detach 后任务继续运行。
-- [ ] 窗口 resize 控制帧；多客户端广播；`--read-only`。
-- [ ] 断线重连；`attach` 时任务已结束的处理。
+- [x] `GET /v1/tasks/:id/attach` WebSocket：hello 帧、环形缓冲回放、实时输出。
+- [x] 客户端 raw mode；`Ctrl-]` detach；detach 后任务继续运行。
+- [x] 窗口 resize 控制帧；多客户端广播；`--read-only`。
+- [x] 断线/结束处理；attach 已结束任务返回 409。
+- [ ] 真实终端 raw mode、`Ctrl-]`、终端恢复验收。
 - [ ] 验收：在真实 PTY 里运行 `sudo apt update`，attach 后输入密码，detach 后任务继续。
 
 ### 2. send / pipe 交互修复
 
-- [ ] pipe backend 下 `send --enter` 目前发 `\r`，无 TTY 行规程不会转成 `\n`；改为 pty 用 `\r`、pipe 用 `\n`，并加集成测试。
+- [x] pipe backend 下 `send --enter` 改为 `\n`（pty 仍为 `\r`），并加集成测试。
 - [ ] `send --stdin`：从管道读输入，避免密码进入 argv / shell history。
 - [ ] 可选 `--wait-for <regex>`：等 sudo 提示出现后再发送，降低过早输入被吞的概率。
 - [ ] 文档补充：sudo 关闭回显、先 `logs -f` 看提示、再 `send --enter`。
@@ -67,9 +69,8 @@
 
 ## 已知问题 / 技术债
 
-- [ ] pipe backend 的 `send --enter` 换行问题（见 P0-2）。
 - [ ] `send` 密码作为命令行参数会进入 shell history / 进程列表（需要 `--stdin`）。
-- [ ] `attach` 未实现，交互式任务目前只能靠 `logs` + `send`。
+- [ ] attach 的 raw mode、Ctrl-]、终端恢复需要真实终端验收。
 - [ ] `taskifyd.service` 仍依赖 `network-online.target`，开机可能延迟约 2 分钟。
 - [ ] 无内置 TLS；远程只能 SSH 隧道或自建反代。
 - [ ] daemon 重启会终止运行中任务，之后标记 `lost`。
@@ -80,7 +81,7 @@
 - [ ] 没有 shell completion。
 - [ ] 单元测试覆盖 store/事件/配置/API，CLI 参数解析主要靠冒烟测试。
 
-## 已完成（M1）
+## 已完成（M1 + M2 attach）
 
 - [x] daemon + CLI + HTTP API。
 - [x] PTY backend（预编译 node-pty）与 pipe 降级。
@@ -90,13 +91,15 @@
 - [x] `run` 单参数自动 shell、多参数 argv、`--shell`/`--argv`。
 - [x] 任务自更新 `state/message/progress/data` + 任务级 token。
 - [x] SSE 事件流、`Last-Event-ID` 回放、`events`、`watch`、`task.acknowledged`。
+- [x] attach WebSocket：hello、环形缓冲回放、实时输出、二进制输入、resize、read-only、多客户端、Ctrl-] detach。
+- [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
-- [x] 35 个测试。
+- [x] 40 个测试。
 
 ## 建议顺序
 
-1. attach/detach（最高价值：真正接管交互，sudo 不再靠猜时机）。
-2. send/pipe 修复 + `--stdin`（安全与可靠性）。
+1. 真实终端 attach 验收（raw mode、Ctrl-]、sudo 交互）。
+2. send/pipe 修复收尾 + `--stdin`（安全与可靠性）。
 3. 真实 PTY 验收 + systemd unit 清理。
 4. 通知 sink（SSE 已就绪，接桌面端/IM 很快）。
 5. 签收前导出与显式 prune。

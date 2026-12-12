@@ -57,6 +57,14 @@ export class ApiClient {
     this.token = server.token;
   }
 
+  get serverUrl(): string {
+    return this.url;
+  }
+
+  get authToken(): string {
+    return this.token;
+  }
+
   async info(): Promise<ServerInfo> {
     return this.request<ServerInfo>('GET', '/v1/info');
   }

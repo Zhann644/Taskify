@@ -2,7 +2,7 @@
 
 远程任务托管 CLI：把长时间运行的命令交给常驻服务持有的会话，不占用当前控制台；SSH 断线不中断，任务运行中可以上报状态，客户端可以订阅状态变更。
 
-当前进度：M1 已实现（HTTP API、SSE 事件、任务自更新、pipe backend、CLI 全套基础命令）。`attach` 交互接管与真实 PTY 验收在 M2。
+当前进度：M1 + attach/detach 已实现；真实终端 raw mode 与 PTY 交互验收进行中。
 
 ## 快速开始
 
@@ -134,6 +134,20 @@ taskify ack                # 不带参数：只列出待签收任务，不删除
 - 签收会广播 `task.acknowledged` 和 `task.removed` 事件，桌面端可以据此清理通知
 - 目前没有自动清理策略；`state.json` 和日志只会在 `ack` / `rm` 后减少
 
+## 交互接管（attach）
+
+```bash
+taskify attach 42              # 接管终端；Ctrl-] detach，任务继续
+taskify attach 42 --read-only  # 只旁听，不发送输入/resize
+taskify attach 42 --tail 131072  # 回放最后 128 KiB
+taskify run --attach 'npm run dev'  # 提交后立即接管
+```
+
+- WebSocket 先回放输出环形缓冲（默认 64 KiB，`--tail` 可调），再切实时流。
+- 客户端使用 raw mode；窗口 resize 自动同步；`Ctrl-]` 只断开 WebSocket，不向任务发送信号。
+- 多个 attach 客户端共享输入；`--read-only` 只接收输出。
+- 只有运行中的任务可以 attach；已结束任务用 `taskify logs` / `status` 查看。
+
 ## 远程使用
 
 ```bash
@@ -162,6 +176,7 @@ serve           启动 daemon
 run             提交任务（默认后台）
 ls / status     列表 / 详情（默认包含已结束任务）
 logs            日志，-f 跟随
+attach          接管运行中任务终端，Ctrl-] detach
 update          更新任务状态
 events / watch  订阅事件 / 跟踪单任务
 wait            等待并按任务退出码退出
@@ -188,7 +203,7 @@ npm test
 npm run build
 ```
 
-当前测试：35 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义，以及进程内 HTTP/SSE 集成。
+当前测试：40 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

@@ -1,6 +1,9 @@
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs';
-import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import http, { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
+import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { AppError, errorCodes, isAppError } from '../shared/errors';
 import { newSecret } from '../shared/id';
 import {
@@ -9,13 +12,14 @@ import {
   EVENT_RING_SIZE,
   MAX_BODY_BYTES,
   MAX_CONCURRENT_TASKS,
+  OUTPUT_RING_BYTES,
   ensurePrivateDir,
   logsDir,
   stateDir,
   tokenFile,
 } from '../shared/paths';
 import { SSE_HEARTBEAT_MS, TASK_ID_RE } from '../shared/protocol';
-import type { BackendPreference, CreateTaskRequest, ServerEvent, ServerInfo, TaskStateUpdate, TaskStatus } from '../shared/types';
+import type { BackendPreference, CreateTaskRequest, ServerEvent, ServerInfo, Task, TaskStateUpdate, TaskStatus } from '../shared/types';
 import { VERSION } from '../shared/version';
 import { Auth, type Principal } from './auth';
 import { EventBus, matchesFilter } from './event-bus';
@@ -62,6 +66,7 @@ interface ServerContext {
   manager: SessionManager;
   token: string;
   sseClients: Set<ServerResponse>;
+  wss: WebSocketServer;
   info(): ServerInfo;
   close(): Promise<void>;
 }
@@ -93,6 +98,7 @@ export async function createTaskifyServer(options: CreateServerOptions = {}): Pr
 
   const startedAt = Date.now();
   const sseClients = new Set<ServerResponse>();
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   let closePromise: Promise<void> | null = null;
 
   const context: ServerContext = {
@@ -106,6 +112,7 @@ export async function createTaskifyServer(options: CreateServerOptions = {}): Pr
     manager,
     token,
     sseClients,
+    wss,
     info: () => buildInfo(context),
     close: () => {
       closePromise ??= closeServer(context, server);
@@ -120,6 +127,11 @@ export async function createTaskifyServer(options: CreateServerOptions = {}): Pr
   });
   server.requestTimeout = 0;
   server.headersTimeout = 60_000;
+  server.on('upgrade', (req, socket, head) => {
+    void handleUpgrade(req, socket, head, context).catch((error: unknown) => {
+      if (!socket.destroyed) rejectUpgrade(socket, 500, error instanceof Error ? error.message : 'upgrade failed');
+    });
+  });
 
   await listen(server, port, host);
   const address = server.address() as AddressInfo | null;
@@ -294,6 +306,319 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: Ser
   throw new AppError(404, errorCodes.notFound, `route not found: ${method} ${path}`);
 }
 
+const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
+const WS_HEARTBEAT_MS = 30_000;
+
+async function handleUpgrade(
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  ctx: ServerContext,
+): Promise<void> {
+  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  const match = /^\/v1\/tasks\/([0-9]+|t_[a-z0-9]{6})\/attach$/.exec(url.pathname);
+  const taskId = match?.[1];
+  if (!taskId) {
+    rejectUpgrade(socket, 404, 'route not found');
+    return;
+  }
+
+  const principal = ctx.auth.authenticate(req.headers.authorization);
+  if (!principal) {
+    rejectUpgrade(socket, 401, 'missing or invalid token');
+    return;
+  }
+  if (principal.role !== 'admin') {
+    rejectUpgrade(socket, 403, 'admin token required');
+    return;
+  }
+
+  let task: Task;
+  try {
+    task = ctx.manager.get(taskId);
+  } catch (error) {
+    if (isAppError(error)) rejectUpgrade(socket, error.status, error.message);
+    else rejectUpgrade(socket, 500, 'failed to load task');
+    return;
+  }
+  if (task.status !== 'running') {
+    rejectUpgrade(socket, 409, `task ${taskId} is ${task.status}; use logs/status instead`);
+    return;
+  }
+
+  const rawReplay = url.searchParams.get('replay');
+  let replayBytes = OUTPUT_RING_BYTES;
+  if (rawReplay !== null) {
+    const parsed = Number(rawReplay);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > OUTPUT_RING_BYTES) {
+      rejectUpgrade(socket, 400, `replay must be an integer between 0 and ${OUTPUT_RING_BYTES}`);
+      return;
+    }
+    replayBytes = parsed;
+  }
+  const readonly = isTruthy(url.searchParams.get('readonly'));
+
+  try {
+    ctx.wss.handleUpgrade(req, socket, head, (ws) => {
+      attachSocket(ctx, ws, taskId, replayBytes, readonly);
+    });
+  } catch (error) {
+    rejectUpgrade(socket, 500, error instanceof Error ? error.message : 'upgrade failed');
+  }
+}
+
+function attachSocket(
+  ctx: ServerContext,
+  ws: WebSocket,
+  taskId: string,
+  replayBytes: number,
+  readonly: boolean,
+): void {
+  let closed = false;
+  let replaying = true;
+  let alive = true;
+  let heartbeat: NodeJS.Timeout | null = null;
+  let unsubscribeOutput = (): void => {};
+  let unsubscribeExit = (): void => {};
+  const decoder = new StringDecoder('utf8');
+  const pendingState: {
+    exit: { status: TaskStatus; exitCode: number | null; signal: string | null } | null;
+    removed: boolean;
+  } = { exit: null, removed: false };
+  const pending: Buffer[] = [];
+
+  const cleanup = (): void => {
+    if (closed) return;
+    closed = true;
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+    unsubscribeOutput();
+    unsubscribeExit();
+  };
+
+  const sendText = (payload: unknown): void => {
+    if (closed || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      cleanup();
+    }
+  };
+
+  const sendBinary = (chunk: Buffer): void => {
+    if (closed || chunk.length === 0 || ws.readyState !== WebSocket.OPEN) return;
+    if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
+      try {
+        ws.close(1011, 'client too slow');
+      } catch {
+        // 忽略。
+      }
+      cleanup();
+      return;
+    }
+    try {
+      ws.send(chunk, { binary: true });
+    } catch {
+      cleanup();
+    }
+  };
+
+  unsubscribeExit = ctx.bus.subscribe((event) => {
+    if (event.taskId !== taskId) return;
+    if (event.type === 'task.exited') {
+      const exit = {
+        status: event.data.status,
+        exitCode: event.data.exitCode,
+        signal: event.data.signal,
+      };
+      if (replaying) {
+        pendingState.exit = exit;
+        return;
+      }
+      sendText({ type: 'exit', ...exit });
+      try {
+        ws.close(1000, 'task exited');
+      } catch {
+        // 忽略。
+      }
+      cleanup();
+    } else if (event.type === 'task.removed') {
+      if (replaying) {
+        pendingState.removed = true;
+        return;
+      }
+      try {
+        ws.close(1000, 'task removed');
+      } catch {
+        // 忽略。
+      }
+      cleanup();
+    }
+  });
+
+  ws.on('message', (data, isBinary) => {
+    if (closed) return;
+    if (isBinary) {
+      if (readonly) return;
+      const chunk = rawToBuffer(data);
+      if (chunk.length === 0) return;
+      const text = decoder.write(chunk);
+      if (text.length === 0) return;
+      try {
+        ctx.manager.input(taskId, text);
+      } catch (error) {
+        if (isAppError(error) && error.status === 409) {
+          try {
+            ws.close(1000, 'task ended');
+          } catch {
+            // 忽略。
+          }
+          cleanup();
+        } else {
+          sendText({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      return;
+    }
+
+    let message: { type?: unknown; cols?: unknown; rows?: unknown };
+    try {
+      message = JSON.parse(rawToBuffer(data).toString('utf8')) as typeof message;
+    } catch {
+      return;
+    }
+    if (!message || typeof message !== 'object') return;
+
+    if (message.type === 'resize') {
+      if (readonly) return;
+      const cols = Number(message.cols);
+      const rows = Number(message.rows);
+      if (!Number.isInteger(cols) || !Number.isInteger(rows)) {
+        sendText({ type: 'error', message: 'resize requires integer cols and rows' });
+        return;
+      }
+      try {
+        ctx.manager.resize(taskId, cols, rows);
+      } catch (error) {
+        sendText({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
+
+    if (message.type === 'ping') sendText({ type: 'pong', at: new Date().toISOString() });
+  });
+
+  ws.on('pong', () => {
+    alive = true;
+  });
+  ws.on('close', cleanup);
+  ws.on('error', () => {
+    try {
+      ws.terminate();
+    } catch {
+      // 忽略。
+    }
+    cleanup();
+  });
+
+  try {
+    const stream = ctx.manager.attachOutput(taskId, replayBytes, (chunk) => {
+      if (replaying) pending.push(chunk);
+      else sendBinary(chunk);
+    });
+    unsubscribeOutput = stream.unsubscribe;
+
+    sendText({
+      type: 'hello',
+      id: taskId,
+      status: stream.task.status,
+      cols: stream.task.cols,
+      rows: stream.task.rows,
+      mode: stream.task.mode,
+      readonly,
+    });
+    sendBinary(stream.replay);
+    replaying = false;
+    for (const chunk of pending.splice(0)) sendBinary(chunk);
+
+    if (pendingState.exit) {
+      const exit = pendingState.exit;
+      pendingState.exit = null;
+      sendText({ type: 'exit', ...exit });
+      try {
+        ws.close(1000, 'task exited');
+      } catch {
+        // 忽略。
+      }
+      cleanup();
+      return;
+    }
+    if (pendingState.removed) {
+      try {
+        ws.close(1000, 'task removed');
+      } catch {
+        // 忽略。
+      }
+      cleanup();
+      return;
+    }
+  } catch (error) {
+    sendText({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+    try {
+      ws.close(1011, 'attach failed');
+    } catch {
+      // 忽略。
+    }
+    cleanup();
+    return;
+  }
+
+  if (closed) return;
+
+  heartbeat = setInterval(() => {
+    if (closed) return;
+    if (!alive) {
+      try {
+        ws.terminate();
+      } catch {
+        // 忽略。
+      }
+      cleanup();
+      return;
+    }
+    alive = false;
+    try {
+      ws.ping();
+    } catch {
+      cleanup();
+    }
+  }, WS_HEARTBEAT_MS);
+  heartbeat.unref();
+}
+function rejectUpgrade(socket: Duplex, status: number, message: string): void {
+  if (socket.destroyed) return;
+  const body = JSON.stringify({ error: { code: `http_${status}`, message } });
+  try {
+    socket.write(
+      `HTTP/1.1 ${status} ${STATUS_CODES[status] ?? 'Error'}\r\n` +
+        'Connection: close\r\n' +
+        'Content-Type: application/json; charset=utf-8\r\n' +
+        `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+    );
+  } catch {
+    // 忽略。
+  }
+  socket.destroy();
+}
+
+function rawToBuffer(data: RawData): Buffer {
+  if (Buffer.isBuffer(data)) return data;
+  if (Array.isArray(data)) return Buffer.concat(data);
+  return Buffer.from(data);
+}
+
 function handleSse(req: IncomingMessage, res: ServerResponse, ctx: ServerContext, principal: Principal): void {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const requestedTask = url.searchParams.get('task') ?? undefined;
@@ -394,6 +719,8 @@ async function closeServer(ctx: ServerContext, server: http.Server): Promise<voi
   }
   ctx.sseClients.clear();
 
+  await closeWebSockets(ctx.wss);
+
   await new Promise<void>((resolvePromise) => {
     server.close(() => resolvePromise());
     server.closeIdleConnections?.();
@@ -401,6 +728,42 @@ async function closeServer(ctx: ServerContext, server: http.Server): Promise<voi
 
   await ctx.manager.shutdown();
   ctx.store.close();
+}
+
+async function closeWebSockets(wss: WebSocketServer): Promise<void> {
+  for (const client of wss.clients) {
+    try {
+      client.close(1001, 'server shutting down');
+    } catch {
+      // 忽略。
+    }
+  }
+
+  await new Promise<void>((resolvePromise) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      resolvePromise();
+    };
+
+    const timer = setTimeout(() => {
+      for (const client of wss.clients) {
+        try {
+          client.terminate();
+        } catch {
+          // 忽略。
+        }
+      }
+      finish();
+    }, 500);
+    timer.unref();
+
+    wss.close(() => {
+      clearTimeout(timer);
+      finish();
+    });
+  });
 }
 
 function listen(server: http.Server, port: number, host: string): Promise<void> {

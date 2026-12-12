@@ -1,6 +1,6 @@
 # Taskify 设计文档
 
-> 状态：v0.2（M1 已实现：HTTP/SSE、事件总线、任务自更新与任务 token、pipe backend；M2 attach/PTY 待做）
+> 状态：v0.3（M1 已实现；M2 attach/detach WebSocket 与 raw mode 已实现，真实终端/PTY 交互验收进行中）
 > 日期：2026-12-12
 > 定位：**远程任务托管** —— 一个常驻服务托管长时间运行的命令，CLI 作为客户端提交、观测、介入和退出。
 
@@ -243,7 +243,7 @@ taskify
 ├── ls [--running] [--all]  列出任务（默认含已结束任务，运行中优先）
 ├── status <id> [--json]    查看单任务详情
 ├── logs <id> [--tail N] [-f]
-├── attach <id> [--read-only] [--detach-key <键>]
+├── attach <id> [--read-only] [--tail N]
 ├── send <id> <data> [--enter]
 ├── update [id]             更新 state/message/progress/data（任务内可省略 id）
 ├── events [--task <id>]    订阅事件流（--types 过滤，--json 输出 NDJSON）
@@ -583,7 +583,7 @@ SSH 断线        ──X──►  任务不受影响，输出继续写入日�
 ### 8.3 介入并退出
 
 ```
-taskify attach t_x
+taskify attach 42
   → 客户端 raw mode；终端按键 → WS 二进制 → PTY
   → Ctrl-] 被客户端拦截：关闭 WS、恢复终端、打印 detached
   → daemon 收到 close：仅移除订阅者，不发送信号
@@ -669,7 +669,7 @@ tests/
 ## 12. 里程碑
 
 - **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
-- **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（`send/stop/kill` 已实现，attach 待做）
+- **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（attach/detach、回放、resize、read-only、多客户端已实现；真实终端 raw mode 与 PTY 交互验收待做）
 - **M3 远程**：TLS、`serve --daemon`、systemd 模板、`doctor`、webhook sink。（`doctor` 已实现，其余待做）
 - **M4 加固**：超时、并发限制、错误码统一、e2e、PTY 真机验收；v2 再评估 supervisor 保活。
 
@@ -695,13 +695,13 @@ tests/
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，35 个用例通过（单元 + 进程内 API 集成）
+- 测试：vitest 5.1.2，40 个用例通过（单元 + 进程内 API/WebSocket 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 
 ## 附录 B：M1 实现状态
 
-已实现并通过冒烟测试的命令：`serve`、`run`、`ls`、`status`、`logs`（含 `-f`）、`send`、`update`、`events`、`watch`、`wait`、`stop`、`kill`、`ack`、`rm`、`token`、`config`、`doctor`、`down`、`version`。
+已实现并通过冒烟测试的命令：`serve`、`run`、`ls`、`status`、`logs`（含 `-f`）、`attach`、`send`、`update`、`events`、`watch`、`wait`、`stop`、`kill`、`ack`、`rm`、`token`、`config`、`doctor`、`down`、`version`。
 
 已验证：
 
@@ -710,6 +710,7 @@ tests/
 - 任务 token 只能访问自身（列表/其他任务返回 403）；
 - SSE 实时事件、`Last-Event-ID` 回放、新连接缓冲回放；
 - 已结束任务默认保留、`ls` 可见、`logs` 可查；`ack` 签收后任务与日志删除；运行中任务拒绝签收；
+- attach WebSocket 回放、实时广播、二进制输入、resize、read-only、detach 不杀任务；
 - stop 的 SIGTERM→SIGKILL 升级、timeout、rm、token --save、down。
 
-待做：`attach`（WS + raw mode + detach 键）、真实 PTY 验收、TLS、`serve --daemon`、webhook/桌面桥 sink。
+待做：真实终端 raw mode/PTY 交互验收、TLS、`serve --daemon`、webhook/桌面桥 sink。
