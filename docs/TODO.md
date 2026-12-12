@@ -2,15 +2,23 @@
 
 > 更新于 2026-12-12。设计与协议见 [DESIGN.md](./DESIGN.md)，使用说明见 [../README.md](../README.md)。
 
+## 部署模型
+
+- 单用户、单主机：一台 Linux 主机跑一个 `taskifyd`，通过 Tailscale/VPN 访问。
+- **保留 token**（防止跨站工具直接调用 API）。
+- 明确不做：TLS、多用户/租户、反向代理；网络边界由 Tailscale ACL + 主机防火墙负责。
+- units 放在 daemon 主机的 `~/.taskify/units`，CLI / Windows / macOS 客户端通过 token API 共享。
+
 ## 当前状态
 
 - M1 已实现：daemon/CLI、PTY/pipe 会话、日志保留、数字任务 ID、`ack` 签收、任务自更新、SSE 事件与回放、任务 token、systemd reload。
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
-- Unit 模板完成：`.taskify/units`、`run --unit`、`unit list/show`，本机 `git-push-retry`（安装于 `~/.taskify/units`，6h 超时、指数退避、状态上报）。
+- Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；本机 `git-push-retry` 共享给所有客户端。
+- Windows 客户端排期：Tauri 2 + Rust 侧 HTTP/SSE/WS，token 存 Credential Manager；GitHub Actions `windows-latest` 构建 MSI/NSIS。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
-- 测试：47 个用例通过（单元 + 进程内 API/WebSocket 集成）。
+- 测试：50 个用例通过（单元 + 进程内 API/WebSocket 集成）。
 - 运行环境：系统级 `taskifyd.service`（`User=zhann`，监听 `127.0.0.1:7420`），实测 `ptyAvailable=true`。
 
 ## P0：下一步优先做
@@ -29,44 +37,58 @@
 - [ ] 文档补充 `loginctl enable-linger`、PATH、state 目录、升级/回滚流程。
 - [ ] 可选：实现 `serve --daemon`（M3），不依赖 systemd 也能后台运行。
 
-### 3. 远程访问安全
+### 3. 远程访问（Tailscale）
 
-- [ ] 内置 TLS（`--tls-cert/--tls-key`），或明确只支持 SSH 隧道/反向代理。
+- [x] 保留 token；不引入 TLS/反向代理/多用户。
+- [ ] 文档补充：`--host $(tailscale ip -4)`、只放行 tailscale0、Tailscale ACL 的最小示例。
 - [ ] token 轮换命令；记录 token 的创建时间/指纹（不记录明文）。
-- [ ] 监听非回环地址时的安全提示与文档（当前 `0.0.0.0` 无 TLS 不要暴露公网）。
-- [ ] 反向代理 SSE 配置示例（关闭缓冲、超时）。
+- [ ] 远程客户端连接失败时的诊断提示（MagicDNS/IP、防火墙、token）。
 
-## P1：值得排期
+## P1：Windows 客户端（下一轮）
 
-- [ ] **通知 sink**：Webhook（IM/机器人）和 DesktopBridge（Windows/macOS 托盘程序）消费 SSE 事件；任务失败/结束发通知。
+- [ ] Tauri 2 + React/Svelte + Vite + xterm.js。
+- [ ] Rust 侧负责 HTTP/SSE/WebSocket；token 存 Windows Credential Manager，不进前端。
+- [ ] 任务列表、新建、logs follow、attach、ack、unit 列表/运行。
+- [ ] 托盘常驻、Windows toast、开机启动、自动重连。
+- [ ] GitHub Actions `windows-latest` + `tauri-apps/tauri-action`，产出 MSI/NSIS。
+- [ ] WebView2 说明：Win11 自带；Win10 安装器 bootstrapper。
+
+## P2：值得排期
+
+- [ ] **通知 sink**：Webhook（IM/机器人）消费 SSE；桌面端用 Tauri toast。
 - [ ] **签收前导出**：`taskify export <id> --dir ./out` 保存日志 + 元数据；`ack` 前可归档。
 - [ ] **保留策略**：默认仍不自动删；提供显式 `ack --older-than 7d` / `prune`，以及 `state.json` 体积告警。
 - [ ] **筛选与标签**：`--tag`、搜索、按项目/分组，任务多了以后便于定位。
 - [ ] **编排能力**：队列、依赖（A 成功后再跑 B）、失败重试、定时/cron 任务。
 - [ ] **产物收集**：任务产出文件登记、查看、下载。
 - [ ] **CLI 体验**：shell completion（bash/zsh/fish）、`ls --format`、`--no-color` 一致性。
-- [ ] **Windows/macOS**：ConPTY 验收；macOS launchd 模板；客户端事件订阅示例。
 - [ ] **配置化限制**：并发数、日志上限、事件缓冲、状态更新速率改为配置项。
+- [ ] **server 端 unit 写接口**：GUI 新建/编辑 unit；目前只支持 list/show。
 
-## P2：长期
+## P3：长期
 
 - [ ] **daemon 重启保活**：per-task session supervisor，daemon 崩溃/升级后任务继续（v2）。
-- [ ] **多用户/租户**：只读 token、任务归属、审计日志、配额。
 - [ ] **可观测性**：`/v1/metrics`、结构化日志、任务耗时/失败率统计。
 - [ ] **归档与检索**：已签收任务归档到按日文件，支持历史查询。
 - [ ] **发布**：npm 包名/scope、版本策略、CHANGELOG、跨平台二进制/安装脚本。
 
 ## 已知问题 / 技术债
 
-- [ ] 无内置 TLS；远程只能 SSH 隧道或自建反代。
 - [ ] daemon 重启会终止运行中任务，之后标记 `lost`。
 - [ ] 任务结果默认不自动清理（有意为之），长期运行需要 `ack`/`prune`。
 - [ ] 日志轮转只保留一个 `.1` 备份。
-- [ ] 数字 ID 可枚举；安全性依赖 token，不依赖 ID 随机性。
+- [ ] 数字 ID 可枚举；安全性依赖 token 与 Tailscale ACL，不依赖 ID 随机性。
 - [ ] 数字 ID 默认不复用（防止旧引用/事件混到新任务）；如确需回收 ID，需要显式设计。
-- [ ] Windows / macOS 未做完整验收。
+- [ ] Windows 客户端尚未实现；macOS 未验收。
 - [ ] 没有 shell completion。
-- [ ] 单元测试覆盖 store/事件/配置/API，CLI 参数解析主要靠冒烟测试。
+- [ ] 单元测试覆盖 store/事件/配置/unit/API，CLI 参数解析主要靠冒烟测试。
+
+## 建议顺序
+
+1. Windows Tauri 客户端 + GitHub Actions 构建。
+2. Windows toast/托盘/开机启动与自动重连。
+3. server 端 unit 写接口（GUI 管理 unit）。
+4. 导出、prune、搜索/标签。
 
 ## 已完成（M1 + M2 attach/send）
 
@@ -82,16 +104,8 @@
 - [x] attach WebSocket：hello、环形缓冲回放、实时输出、二进制输入、resize、read-only、多客户端、Ctrl-] detach。
 - [x] attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收。
 - [x] send `--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`、pty/pipe 换行区分。
-- [x] Unit 模板：`.taskify/units` 搜索/解析、`run --unit`、`unit list/show`、本机 `git-push-retry`（`~/.taskify/units`）。
+- [x] Unit：server 端 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；`git-push-retry` 共享给所有客户端。
 - [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
 - [x] systemd unit 改为 `After=network.target`，移除 `network-online.target` 等待。
-- [x] 47 个测试。
-
-## 建议顺序
-
-1. 通知 sink（SSE 已就绪，接桌面端/IM 很快）。
-2. 签收前导出与显式 prune。
-3. TLS / 远程访问加固。
-4. PTY 冒烟测试、Windows/macOS 验收。
-5. systemd 模板与 `serve --daemon`。
+- [x] 50 个测试。

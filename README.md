@@ -59,7 +59,7 @@ taskify --help
 
 ## Unit（打包好的任务）
 
-把 command、name、timeout、cwd、env 等打包进 `.taskify`，下次直接按名字运行：
+unit 定义放在 **daemon 主机**的 `~/.taskify/units`，CLI / Windows / macOS 客户端通过带 token 的 API 共享同一份定义，脚本和 cwd 都在 server 上执行。
 
 ```bash
 taskify unit list
@@ -68,12 +68,16 @@ taskify run --unit git-push-retry
 taskify run --unit git-push-retry -- origin main   # 额外参数 append 给命令
 ```
 
-查找顺序：`TASKIFY_UNITS_DIR` → 从当前目录向上最近的 `.taskify/units` → `~/.taskify/units`。名称冲突时先找到的优先。
+位置：
 
-目录结构：
+- 默认 `~/.taskify/units`（daemon 用户的 home）
+- server 启动参数 `--units-dir <dir>` 或环境变量 `TASKIFY_UNITS_DIR` 可覆盖
+- 客户端不再读取本地 `.taskify`
+
+目录结构（server 端）：
 
 ```text
-.taskify/units/<name>/
+~/.taskify/units/<name>/
 ├── unit.json
 └── run.sh        # command 省略时默认执行 ./run.sh
 ```
@@ -85,7 +89,7 @@ taskify run --unit git-push-retry -- origin main   # 额外参数 append 给命�
 | `name` | 任务显示名，默认 unit 名 |
 | `description` | `unit list` 展示用 |
 | `command` | shell 字符串或 argv 数组；省略时用 `./run.sh` |
-| `cwd` | 相对 unit 目录解析；默认调用者当前目录 |
+| `cwd` | 相对 unit 目录解析；默认 unit 所在目录 |
 | `env` | 额外环境变量 |
 | `shell` | 是否强制 shell |
 | `timeout` | `30s`/`10m`/`6h`，数字表示毫秒 |
@@ -95,11 +99,11 @@ taskify run --unit git-push-retry -- origin main   # 额外参数 append 给命�
 
 - CLI 参数覆盖 unit：`--name`、`--cwd`、`--timeout`、`--env`、`--backend`、`--cols`、`--rows`、`--attach`
 - 数组 command 会 append 额外参数；shell 字符串 command 不允许追加参数，避免注入歧义
-- unit 在 **CLI 端**展开；如果用远程 server，脚本路径和 `cwd` 也必须在 server 上存在
+- `unit list/show` 需要能连上 server 并携带 token；unit 文件只在 daemon 主机上
 
 ### 本机 git-push-retry（~/.taskify）
 
-unit 定义**不在仓库里**，安装在当前用户的 home：
+unit 定义不在仓库里，安装在 **daemon 主机**的 `~/.taskify/units`：
 
 ```text
 ~/.taskify/units/git-push-retry/
@@ -107,7 +111,7 @@ unit 定义**不在仓库里**，安装在当前用户的 home：
 └── run.sh
 ```
 
-`taskify unit list` 会从 home 找到它；换机器/重新 clone 时需要重新放置这个 unit。
+重启 `taskifyd` 后，所有客户端（包括 Windows）都能通过 `taskify unit list` 看到它。
 
 ```bash
 taskify run --unit git-push-retry
@@ -243,26 +247,26 @@ unset PW
 - sudo 会关闭回显，发送后终端不会显示密码；用 `taskify logs 42 -f` 或 `attach` 观察结果。
 - 交互式任务更推荐 `taskify attach 42`，不用关心输入时机。
 
-## 远程使用
+## 远程使用（Tailscale）
+
+不做 TLS/反向代理；网络边界是 Tailscale。服务端绑定 Tailscale IP，客户端通过 MagicDNS 或 100.x 地址直连。
 
 ```bash
-# 服务端监听公网/内网地址（建议配合 TLS 或 SSH 隧道）
-taskify serve --host 0.0.0.0 --port 7420
+# 服务端：只绑 Tailscale 地址，不要 0.0.0.0
+taskify serve --host "$(tailscale ip -4)" --port 7420
 
-# 客户端配置多个环境
-taskify config set servers.prod.url http://server:7420
+# 客户端
+taskify config set servers.prod.url http://server.tailnet.ts.net:7420
 taskify config set servers.prod.token <token>
 taskify config set defaultServer prod
 
 taskify --server prod ls
 ```
 
-更安全的方式是 SSH 隧道：
-
-```bash
-ssh -N -L 127.0.0.1:7420:127.0.0.1:7420 server
-taskify --server local ...
-```
+- Tailscale 已经加密链路；不需要再套 TLS。
+- token 仍然保留，防止同机浏览器/跨站工具直接调用 daemon。
+- 主机防火墙只放行 tailscale0；Tailscale ACL 限制到自己的设备。
+- Windows 客户端将复用同一 URL + token。
 
 ## 命令
 
@@ -299,7 +303,7 @@ npm test
 npm run build
 ```
 
-当前测试：47 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、unit 解析、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
+当前测试：50 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、server 端 unit 解析/API、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

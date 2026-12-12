@@ -91,14 +91,12 @@ taskify --server prod attach 42
 ### 2.2 部署形态
 
 1. **同机**：daemon 监听 `127.0.0.1:7420`，CLI 直连。默认即可用。
-2. **远程直连**：daemon 监听 `0.0.0.0:7420` + token，建议配 TLS 或前置反向代理。
-3. **SSH 隧道（v1 推荐）**：
+2. **Tailscale/VPN（推荐，单用户）**：daemon 只绑 Tailscale IP，客户端通过 MagicDNS/100.x 直连；token 继续保留，Tailscale ACL + 主机防火墙限制来源。
    ```bash
-   ssh -N -L 127.0.0.1:7420:127.0.0.1:7420 server
-   taskify --server local
+   taskify serve --host "$(tailscale ip -4)" --port 7420
    ```
-   不暴露公网端口，复用 SSH 的身份认证。
-4. **systemd 常驻**：daemon 必须脱离登录会话（`systemd` 或 `--daemon` 的 setsid），否则 SSH 退出可能把它一起带走。
+   不做 TLS、反向代理、多用户。
+3. **systemd 常驻**：daemon 必须脱离登录会话（`systemd` 或 `--daemon` 的 setsid），否则 SSH 退出可能把它一起带走。
 
 ---
 
@@ -239,7 +237,7 @@ taskify
 │     --name <n>  --cwd <p>  --env K=V  --shell|--argv
 │     --unit <name>  --timeout <dur>  --cols/--rows  --backend
 │     --attach（提交后立即 attach）  --wait（等待结束并返回退出码）
-├── unit list|show          查看 .taskify/units 打包任务
+├── unit list|show          查看 server 端 ~/.taskify/units
 ├── ls [--running] [--all]  列出任务（默认含已结束任务，运行中优先）
 ├── status <id> [--json]    查看单任务详情
 ├── logs <id> [--tail N] [-f]
@@ -253,7 +251,6 @@ taskify
 ├── kill <id>               强制 SIGKILL
 ├── rm <id> [--force]       强制删除（运行中需 force）
 ├── ack [id...] [--all]     签收已结束任务，删除任务记录与日志
-├── unit list|show          查看 .taskify/units 打包任务
 ├── token [--show]          查看/生成服务端 token（本机）
 ├── config get|set|list     客户端服务器配置
 ├── doctor                  连通性、版本、PTY 能力自检
@@ -296,10 +293,10 @@ taskify
 
 ### 5.5 Unit 模板
 
-Unit 把 command、name、timeout、cwd、env、backend 等打包成可复用模板，放在 `.taskify/units/<name>/`：
+Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_DIR` / `serve --units-dir`），所有客户端通过 token 保护的 API 共享：
 
 ```text
-.taskify/units/git-push-retry/
+~/.taskify/units/git-push-retry/
 ├── unit.json
 └── run.sh
 ```
@@ -309,30 +306,31 @@ Unit 把 command、name、timeout、cwd、env、backend 等打包成可复用模
   "name": "git-push-retry",
   "description": "Retry git push with exponential backoff",
   "command": ["./run.sh"],
-  "cwd": "../../..",
+  "cwd": "../../../Taskify",
   "timeout": "6h"
 }
 ```
 
-- 搜索顺序：`TASKIFY_UNITS_DIR` → 从 cwd 向上最近的 `.taskify/units` → `~/.taskify/units`；先找到的优先。
-- `command` 为字符串时默认 shell 执行；为数组时默认 argv 直连；省略时使用 `./run.sh`。
-- `command` 数组支持在运行命令后追加参数：`taskify run --unit git-push-retry -- origin main`。
-- CLI 参数覆盖 unit 字段；`unit.json` 未知字段报错，避免拼写错误。
-- unit 在 CLI 端展开；远程 server 上必须存在对应脚本和 `cwd`。
+- `GET /v1/units` 返回摘要；`GET /v1/units/:name` 返回 server 解析后的 command/cwd/shell/timeout。
+- CLI `unit list/show` 走 API；`run --unit` 拉取定义后应用 CLI 覆盖项并创建任务。
+- `command` 为字符串时默认 shell；数组默认 argv；省略时用 `./run.sh`。
+- `command` 数组支持运行后追加参数：`taskify run --unit git-push-retry -- origin main`。
+- `cwd` 相对 unit 目录解析；省略时默认 unit 所在目录。
+- CLI 参数覆盖 unit 字段；`unit.json` 未知字段报错。
 - 内置示例 `git-push-retry` 安装在本机 `~/.taskify/units`：6h 超时、30s→300s 指数退避、任务内更新 state，修复了原脚本 `[ -n TASKIFY ]` 永远为真的问题。
 
 ---
 
 ## 6. 协议设计
 
-传输选择 **HTTP + WebSocket**：控制面可被 `curl` 调试、TLS 直接复用 `https`、反向代理友好；数据面用 WS 做全双工字节流。
+传输选择 **HTTP + WebSocket**：控制面可被 `curl` 调试、客户端实现简单；数据面用 WS 做全双工字节流。链路加密交给 Tailscale/WireGuard，不内置 TLS，也不依赖反向代理。
 
 ### 6.1 鉴权
 
 - 所有请求带 `Authorization: Bearer <token>`；WS 握手同样使用该头。
 - token：32 字节随机数，base64url；服务端存 `0600` 文件，首次启动自动生成并打印一次。
 - 比较使用 `crypto.timingSafeEqual`；日志与错误信息中永不回显 token。
-- 默认只监听 `127.0.0.1`；监听非回环地址时打印醒目警告，建议 TLS 或 SSH 隧道。
+- 默认只监听 `127.0.0.1`；监听非回环地址时打印醒目警告，推荐只绑 Tailscale IP 并由 Tailscale ACL/防火墙限制来源。
 
 ### 6.2 HTTP API
 
@@ -351,6 +349,8 @@ Unit 把 command、name、timeout、cwd、env、backend 等打包成可复用模
 | POST | `/v1/tasks/:id/ack` | 签收已结束任务，删除记录与日志（管理员） |
 | GET | `/v1/tasks/:id/logs?tail=65536&offset=N` | 原始日志（`text/plain`，支持偏移续读） |
 | GET | `/v1/events?task=&types=` | SSE 事件订阅（支持 Last-Event-ID） |
+| GET | `/v1/units` | 服务端 unit 列表（管理员 token） |
+| GET | `/v1/units/:name` | 服务端 unit 详情（管理员 token） |
 | GET | `/v1/info` | 版本、平台、PTY 能力、任务计数 |
 | POST | `/v1/admin/shutdown` | 关闭 daemon |
 
@@ -455,7 +455,7 @@ v2 再考虑 `--env-file` 与登录 shell 初始化。
 - 响应 `text/event-stream`；每个事件包含 `event:`（类型）、`id:`（全局递增 seq）、`data:`（JSON 信封）。
 - 客户端断线重连带 `Last-Event-ID`，服务端从内存环形事件缓冲（默认 2000 条）回放；无法补齐时先发 `server.reset`，客户端应重新 `GET /v1/tasks` 对齐。
 - 新连接（无 `Last-Event-ID`）回放缓冲内的最近事件，便于 `watch` 等订阅者看到连接前的状态；客户端按 `seq` 去重。
-- 心跳：每 15 秒一行 `: ping`；反向代理需关闭缓冲（服务端带 `X-Accel-Buffering: no`）。
+- 心跳：每 15 秒一行 `: ping`；SSE 直连 Tailscale，不经过缓冲代理。
 - 支持 `task` 与 `types` 过滤；任务级 token 只能订阅自己的事件。
 - 事件缓冲只保存在内存；离线太久的客户端用 `GET /v1/tasks?updatedSince=<ISO>` 做增量对齐。
 
@@ -629,12 +629,13 @@ daemon: kill(-pid, SIGTERM) → 5s 后 kill(-pid, SIGKILL)
 
 ## 9. 安全模型
 
-- **信任边界**：管理员 token 持有者 = 可在服务端用户权限下执行任意命令。任务级 token 只授予「更新/读取自己」的最小权限，任务之间相互隔离。不做「只读管理员 token」（v2 再考虑 scope）。
-- **默认最小暴露**：只绑回环；非回环必须显式 `--host`，并建议 TLS / SSH 隧道。
+- **部署模型**：单用户、单主机、Tailscale/VPN。不做 TLS、多用户/租户、反向代理。
+- **信任边界**：管理员 token 持有者 = 可在服务端用户权限下执行任意命令；网络侧由 Tailscale ACL + 主机防火墙限制。任务级 token 只授予「更新/读取自己」的最小权限。
+- **默认最小暴露**：只绑回环；非回环必须显式 `--host`，推荐 `--host $(tailscale ip -4)`。
 - **输入校验**：任务 ID 白名单 `^(?:\d+|t_[a-z0-9]{6})$`（数字 ID 与历史 `t_xxx`；防日志路径穿越，数字 ID 不是秘密，鉴权仍靠 token）；信号名白名单；`cols/rows/timeout` 范围限制；`state` 白名单正则；`message`/`data` 长度上限；状态更新速率限制；请求体 1 MiB 上限；并发任务数上限（默认 32，超限 429）。
 - **不落敏感信息**：token 单独文件；任务 token 仅内存；env 值不持久化；错误与访问日志脱敏。
 - **文件权限**：token、config 为 `0600`；state 目录 `0700`。
-- **TLS**：`serve --tls-cert/--tls-key`，复用 `node:https`，WS 自动走 WSS。
+- **传输安全**：Tailscale/WireGuard 负责链路加密；不内置 TLS，不走反向代理。
 - **未来**：token scope（只读/可执行）、每任务审计、以非当前用户身份运行任务（v2+）。
 
 ---
@@ -648,16 +649,16 @@ src/
 │   ├── program.ts           # commander 注册、全局选项
 │   ├── commands/            # run/list/attach/serve/... 每个命令一文件
 │   ├── attach.ts            # raw mode、detach 键、resize、WS 生命周期
-│   ├── units.ts             # .taskify/units 搜索、解析与校验
 │   └── output.ts            # 表格 / JSON / 颜色 / 错误格式化
 ├── client/
-│   ├── api.ts               # fetch 封装（超时、错误映射）
+│   ├── api.ts               # fetch 封装（超时、错误映射、units API）
 │   └── config.ts            # 客户端配置与服务器解析
 ├── server/
 │   ├── server.ts            # http(s) 路由、鉴权、优雅退出、SSE
 │   ├── routes.ts            # /v1/* 处理器
 │   ├── auth.ts              # 管理员 token / 任务级 token
 │   ├── event-bus.ts         # 事件发布、订阅、回放环
+│   ├── units.ts             # 服务端 ~/.taskify/units 解析与 API 数据
 │   ├── session-manager.ts   # 生命周期、并发、超时、状态更新、广播
 │   ├── backends/
 │   │   ├── types.ts         # Backend / TaskHandle 接口
@@ -668,6 +669,7 @@ src/
 │   └── store.ts             # state.json 原子读写与恢复
 ├── shared/
 │   ├── types.ts             # Task/状态/事件/请求响应类型
+│   ├── units.ts             # UnitManifest/Summary/Detail 类型
 │   ├── protocol.ts          # 路由、错误码、事件类型、WS 帧类型
 │   ├── errors.ts            # AppError / HTTP 映射
 │   ├── paths.ts             # XDG 路径与默认值
@@ -687,7 +689,7 @@ tests/
 
 | 层级 | 内容 | 说明 |
 | --- | --- | --- |
-| 单元 | Store 原子写/恢复、环形缓冲裁剪、ID、配置优先级、unit 解析、参数校验 | 纯函数，快 |
+| 单元 | Store 原子写/恢复、环形缓冲裁剪、ID、配置优先级、server unit 解析、参数校验 | 纯函数，快 |
 | 集成 | 临时目录起进程内 server（pipe backend），用 `fetch` 走完整 API；`sh -c 'echo hi; exit 3'` 验证状态与退出码 | 不依赖 PTY |
 | WS | 用 `ws` 客户端连 attach，验证 hello/回放/输入/关闭不杀任务 | pipe backend 即可 |
 | E2E | `npm run build` 后 spawn `node dist/index.js ...` 黑盒 | 覆盖 bin 与参数解析 |
@@ -699,16 +701,16 @@ tests/
 
 - **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、unit 模板、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
 - **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（attach/detach、回放、resize、read-only、多客户端已实现；Arch 真机完成 raw mode、Ctrl-]、sudo 交互验收）
-- **M3 远程**：TLS、`serve --daemon`、systemd 模板、`doctor`、webhook sink。（`doctor` 已实现，其余待做）
+- **M3 远程/客户端**：server 端 units API（已实现）、Tailscale 直连、Windows Tauri 客户端、GitHub Actions 构建；明确不做 TLS/多用户/反向代理。
 - **M4 加固**：超时、并发限制、错误码统一、e2e、PTY 真机验收；v2 再评估 supervisor 保活。
 
 ---
 
 ## 13. 待确认决策（已给推荐值）
 
-1. **传输**：HTTP + WebSocket（推荐）。备选：裸 TCP + NDJSON 分帧（少一层，但调试与 TLS 麻烦）。
+1. **传输**：HTTP + WebSocket（推荐）；Tailscale 负责加密，不做 TLS。
 2. **daemon 重启保活**：v1 不做，重启标记 `lost`（推荐）；v2 用 per-task supervisor。
-3. **远程安全**：v1 内置 TLS 可选 + 推荐 SSH 隧道（推荐）；不做公网默认开放。
+3. **远程安全**：单用户 + token + Tailscale ACL；不做 TLS/多用户/反向代理。
 4. **多客户端输入**：共享可写 + `--read-only`（推荐，tmux 风格）。
 5. **Node 版本**：`>=22.18.0`（依赖下限）。若需支持 Node 20，需要降级 commander/tsup/vitest。
 6. **包发布**：先本地 `npm link`，名称 `taskify`；发布时确认 npm 名称是否可用/加 scope。
@@ -724,7 +726,7 @@ tests/
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，47 个用例通过（单元 + 进程内 API/WebSocket 集成）
+- 测试：vitest 5.1.2，50 个用例通过（单元 + 进程内 API/WebSocket 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 
@@ -743,7 +745,7 @@ tests/
 - attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收；
 - `TASKIFY=<id>` 环境标记与 `TASKIFY_TASK_ID` 注入；
 - `send --stdin` / `--wait-for` 与 pipe 换行修复；
-- `.taskify/units` 模板解析、`run --unit`、`unit list/show`；本机 `git-push-retry` 安装于 `~/.taskify/units`（修复原脚本判断 bug，带 6h 超时和指数退避）；
+- server 端 `~/.taskify/units` 解析、`GET /v1/units`、`GET /v1/units/:name`、`run --unit`/`unit list/show` 走 token API；`git-push-retry` 从 daemon 主机共享；
 - stop 的 SIGTERM→SIGKILL 升级、timeout、rm、token --save、down。
 
-待做：TLS、`serve --daemon`、webhook/桌面桥 sink、真实 PTY 冒烟测试。
+待做：Windows Tauri 客户端 + GitHub Actions、`serve --daemon`、webhook/桌面通知 sink、真实 PTY 冒烟测试。

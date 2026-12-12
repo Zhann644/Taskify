@@ -1,6 +1,8 @@
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs';
 import http, { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
@@ -25,6 +27,7 @@ import { Auth, type Principal } from './auth';
 import { EventBus, matchesFilter } from './event-bus';
 import { SessionManager } from './session-manager';
 import { Store } from './store';
+import { UnitStore } from './units';
 import type { EventFilter } from '../shared/types';
 import { probePtyAvailable } from './backends/pty';
 
@@ -37,6 +40,8 @@ export interface CreateServerOptions {
   backend?: BackendPreference;
   /** 强制关闭 PTY（测试用）。 */
   pty?: boolean;
+  /** 服务端 unit 目录；默认 ~/.taskify/units。 */
+  unitsDir?: string;
   apiUrl?: string;
   quiet?: boolean;
 }
@@ -51,6 +56,7 @@ export interface TaskifyServer {
   bus: EventBus;
   auth: Auth;
   manager: SessionManager;
+  units: UnitStore;
   info(): ServerInfo;
   close(): Promise<void>;
 }
@@ -67,6 +73,7 @@ interface ServerContext {
   token: string;
   sseClients: Set<ServerResponse>;
   wss: WebSocketServer;
+  units: UnitStore;
   info(): ServerInfo;
   close(): Promise<void>;
 }
@@ -96,6 +103,9 @@ export async function createTaskifyServer(options: CreateServerOptions = {}): Pr
     maxTasks,
   });
 
+  const unitsDir = options.unitsDir ?? process.env.TASKIFY_UNITS_DIR ?? join(homedir(), '.taskify', 'units');
+  const units = new UnitStore(unitsDir);
+
   const startedAt = Date.now();
   const sseClients = new Set<ServerResponse>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -113,6 +123,7 @@ export async function createTaskifyServer(options: CreateServerOptions = {}): Pr
     token,
     sseClients,
     wss,
+    units,
     info: () => buildInfo(context),
     close: () => {
       closePromise ??= closeServer(context, server);
@@ -153,6 +164,7 @@ export async function createTaskifyServer(options: CreateServerOptions = {}): Pr
     bus,
     auth,
     manager,
+    units,
     info: () => buildInfo(context),
     close: () => context.close(),
   };
@@ -177,6 +189,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: Ser
   if (path === '/v1/info') {
     if (method !== 'GET') throw methodNotAllowed(method, path);
     sendJson(res, 200, ctx.info());
+    return;
+  }
+
+  if (path === '/v1/units') {
+    if (method !== 'GET') throw methodNotAllowed(method, path);
+    requireAdmin(principal);
+    sendJson(res, 200, { units: ctx.units.list(), unitsDir: ctx.units.unitsDir });
+    return;
+  }
+
+  const unitMatch = /^\/v1\/units\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/.exec(path);
+  if (unitMatch) {
+    if (method !== 'GET') throw methodNotAllowed(method, path);
+    requireAdmin(principal);
+    sendJson(res, 200, { unit: ctx.units.get(unitMatch[1] as string) });
     return;
   }
 

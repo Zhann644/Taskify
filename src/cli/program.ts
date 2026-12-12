@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { existsSync, readFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
-import { relative, resolve as resolvePath } from 'node:path';
+import { resolve as resolvePath } from 'node:path';
 import { ApiClient, type SseEvent } from '../client/api';
 import {
   configPath,
@@ -26,11 +26,11 @@ import {
   type AllowedSignal,
 } from '../shared/protocol';
 import type { BackendPreference, CreateTaskRequest, Task, TaskStateUpdate } from '../shared/types';
+import type { UnitDetail } from '../shared/units';
 import { VERSION } from '../shared/version';
 import { createTaskifyServer } from '../server/server';
 import { attachTask } from './attach';
 import { UsageError, usageError } from './errors';
-import { listUnits, loadUnit, resolveUnitCwd, unitSearchDirs } from './units';
 import * as out from './output';
 
 interface GlobalOptions {
@@ -44,6 +44,7 @@ interface ServeOptions {
   host: string;
   port: string;
   stateDir?: string;
+  unitsDir?: string;
   maxTasks: string;
   backend: string;
   apiUrl?: string;
@@ -158,6 +159,7 @@ function registerServe(program: Command): void {
     .option('--host <host>', 'bind address', DEFAULT_HOST)
     .option('--port <port>', 'bind port', String(DEFAULT_PORT))
     .option('--state-dir <dir>', 'state directory (default: XDG state dir)')
+    .option('--units-dir <dir>', 'units directory (default: ~/.taskify/units)')
     .option('--max-tasks <n>', 'maximum concurrent tasks', String(MAX_CONCURRENT_TASKS))
     .option('--backend <mode>', 'default backend: auto|pty|pipe', 'auto')
     .option('--api-url <url>', 'URL injected into tasks as TASKIFY_API_URL')
@@ -171,6 +173,7 @@ function registerServe(program: Command): void {
         host: options.host,
         port,
         stateDir: options.stateDir,
+        unitsDir: options.unitsDir,
         maxTasks,
         backend,
         apiUrl: options.apiUrl,
@@ -217,7 +220,7 @@ function registerRun(program: Command): void {
     .command('run')
     .description('start a task in the background; use --unit for a packaged task')
     .argument('[command...]', 'command to execute; quote shell expressions as one argument')
-    .option('--unit <name>', 'run a unit from .taskify/units')
+    .option('--unit <name>', 'run a server-side unit from ~/.taskify/units')
     .option('--name <name>', 'human-readable task name')
     .option('--cwd <dir>', 'working directory (default: current directory)')
     .option('--env <KEY=VALUE>', 'extra environment variable (repeatable)', collect, [] as string[])
@@ -231,13 +234,13 @@ function registerRun(program: Command): void {
     .option('--wait', 'wait for the task to finish and exit with its code')
     .action(async (commandArgs: string[] | undefined, options: RunOptions) => {
       const args = commandArgs ?? [];
-      const unit = options.unit ? loadUnit(options.unit) : null;
-      if (!unit && args.length === 0) usageError('run requires a command, e.g. taskify run -- npm run dev');
+      if (!options.unit && args.length === 0) usageError('run requires a command, e.g. taskify run -- npm run dev');
       if (options.argv && options.shell) usageError('--shell and --argv cannot be used together');
       if (options.attach && options.wait) usageError('--attach and --wait cannot be used together');
 
       const globalOptions = program.opts<GlobalOptions>();
       const client = clientFor(program);
+      const unit: UnitDetail | null = options.unit ? await client.getUnit(options.unit) : null;
 
       let command: string[];
       let useShell: boolean;
@@ -255,20 +258,10 @@ function registerRun(program: Command): void {
           usageError(`unit "${unit.key}" uses a shell-string command; pass arguments in unit.json instead`);
         }
         command = [...unit.command, ...args];
-        useShell = options.argv ? false : options.shell ?? unit.manifest.shell ?? unit.commandWasString;
+        useShell = options.argv ? false : options.shell ?? unit.shell;
         taskName = options.name ?? unit.manifest.name ?? unit.key;
-        cwd = resolveUnitCwd(unit, options.cwd);
-
-        const unitTimeout = unit.manifest.timeout;
-        timeoutMs =
-          options.timeout !== undefined
-            ? parseDuration(options.timeout)
-            : typeof unitTimeout === 'number'
-              ? unitTimeout
-              : unitTimeout !== undefined
-                ? parseDuration(unitTimeout)
-                : undefined;
-
+        cwd = options.cwd ? resolvePath(options.cwd) : unit.cwd;
+        timeoutMs = options.timeout !== undefined ? parseDuration(options.timeout) : unit.timeoutMs ?? undefined;
         env = { ...(unit.manifest.env ?? {}), ...parseEnvPairs(options.env) };
         cols = parseRange(options.cols ?? unit.manifest.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS);
         rows = parseRange(options.rows ?? unit.manifest.rows, 'rows', MIN_ROWS, MAX_ROWS, DEFAULT_ROWS);
@@ -333,20 +326,21 @@ function registerRun(program: Command): void {
 }
 
 function registerUnit(program: Command): void {
-  const unit = program.command('unit').description('list or inspect .taskify units');
+  const unit = program.command('unit').description('list or inspect units on the taskify server');
 
   unit
     .command('list')
-    .description('list available units')
-    .action(() => {
-      const units = listUnits();
+    .description('list server-side units')
+    .action(async () => {
+      const client = clientFor(program);
+      const units = await client.listUnits();
       const globalOptions = program.opts<GlobalOptions>();
       const rows = units.map((item) => ({
         key: item.key,
-        name: item.manifest.name ?? item.key,
-        timeout: formatUnitTimeout(item.manifest.timeout),
-        source: relative(process.cwd(), item.file) || item.file,
-        description: item.manifest.description ?? '',
+        name: item.name,
+        timeout: formatUnitTimeout(item.timeout),
+        source: item.source,
+        description: item.description ?? '',
       }));
 
       if (globalOptions.json) {
@@ -355,9 +349,7 @@ function registerUnit(program: Command): void {
       }
 
       if (rows.length === 0) {
-        const dirs = unitSearchDirs();
-        const searched = dirs.length > 0 ? dirs.join(', ') : 'no .taskify/units directory found';
-        process.stdout.write(out.dim(`no units found; searched: ${searched}`) + '\n');
+        process.stdout.write(out.dim('no units found on the taskify server') + '\n');
         return;
       }
 
@@ -376,32 +368,25 @@ function registerUnit(program: Command): void {
     .command('show')
     .description('show one unit definition')
     .argument('<name>', 'unit name')
-    .action((name: string) => {
-      const loaded = loadUnit(name);
-      const resolvedCwd = resolveUnitCwd(loaded);
+    .action(async (name: string) => {
+      const client = clientFor(program);
+      const loaded = await client.getUnit(name);
       const globalOptions = program.opts<GlobalOptions>();
 
       if (globalOptions.json) {
-        out.printJson({
-          key: loaded.key,
-          source: loaded.file,
-          manifest: loaded.manifest,
-          command: loaded.command,
-          shell: loaded.manifest.shell ?? loaded.commandWasString,
-          cwd: resolvedCwd,
-        });
+        out.printJson(loaded);
         return;
       }
 
       const rows: Array<[string, string]> = [
         ['key', loaded.key],
         ['name', loaded.manifest.name ?? loaded.key],
-        ['source', loaded.file],
+        ['source', loaded.source],
         ['description', loaded.manifest.description ?? '-'],
         ['timeout', formatUnitTimeout(loaded.manifest.timeout)],
-        ['cwd', resolvedCwd],
+        ['cwd', loaded.cwd],
         ['command', loaded.command.join(' ')],
-        ['shell', String(loaded.manifest.shell ?? loaded.commandWasString)],
+        ['shell', String(loaded.shell)],
         ['backend', loaded.manifest.backend ?? 'auto'],
         ['cols', String(loaded.manifest.cols ?? DEFAULT_COLS)],
         ['rows', String(loaded.manifest.rows ?? DEFAULT_ROWS)],

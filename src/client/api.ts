@@ -1,5 +1,6 @@
 import { isTerminalStatus } from '../shared/protocol';
 import type { CreateTaskRequest, ServerInfo, Task, TaskStateUpdate } from '../shared/types';
+import type { UnitDetail, UnitSummary } from '../shared/units';
 
 export class ApiError extends Error {
   constructor(
@@ -68,6 +69,16 @@ export class ApiClient {
 
   async info(): Promise<ServerInfo> {
     return this.request<ServerInfo>('GET', '/v1/info');
+  }
+
+  async listUnits(): Promise<UnitSummary[]> {
+    const response = await this.request<{ units: UnitSummary[] }>('GET', '/v1/units');
+    return response.units;
+  }
+
+  async getUnit(name: string): Promise<UnitDetail> {
+    const response = await this.request<{ unit: UnitDetail }>('GET', `/v1/units/${encodeURIComponent(name)}`);
+    return response.unit;
   }
 
   async listTasks(query: ListTasksQuery = {}): Promise<Task[]> {
