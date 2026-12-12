@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { existsSync, readFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
-import { resolve as resolvePath } from 'node:path';
+import { relative, resolve as resolvePath } from 'node:path';
 import { ApiClient, type SseEvent } from '../client/api';
 import {
   configPath,
@@ -30,6 +30,7 @@ import { VERSION } from '../shared/version';
 import { createTaskifyServer } from '../server/server';
 import { attachTask } from './attach';
 import { UsageError, usageError } from './errors';
+import { listUnits, loadUnit, resolveUnitCwd, unitSearchDirs } from './units';
 import * as out from './output';
 
 interface GlobalOptions {
@@ -56,9 +57,10 @@ interface RunOptions {
   shell?: boolean;
   argv?: boolean;
   timeout?: string;
-  cols: string;
-  rows: string;
-  backend: string;
+  cols?: string;
+  rows?: string;
+  backend?: string;
+  unit?: string;
   wait?: boolean;
   attach?: boolean;
 }
@@ -126,6 +128,7 @@ export function buildProgram(): Command {
 
   registerServe(program);
   registerRun(program);
+  registerUnit(program);
   registerLs(program);
   registerStatus(program);
   registerLogs(program);
@@ -212,47 +215,101 @@ function registerServe(program: Command): void {
 function registerRun(program: Command): void {
   program
     .command('run')
-    .description('start a task in the background; a single quoted command runs through a shell')
+    .description('start a task in the background; use --unit for a packaged task')
     .argument('[command...]', 'command to execute; quote shell expressions as one argument')
+    .option('--unit <name>', 'run a unit from .taskify/units')
     .option('--name <name>', 'human-readable task name')
     .option('--cwd <dir>', 'working directory (default: current directory)')
     .option('--env <KEY=VALUE>', 'extra environment variable (repeatable)', collect, [] as string[])
     .option('--shell', 'force shell execution even with multiple arguments')
     .option('--argv', 'execute arguments directly, never through a shell')
     .option('--timeout <duration>', 'kill the task after e.g. 30s / 10m / 2h')
-    .option('--cols <n>', 'PTY columns', String(DEFAULT_COLS))
-    .option('--rows <n>', 'PTY rows', String(DEFAULT_ROWS))
-    .option('--backend <mode>', 'auto|pty|pipe', 'auto')
+    .option('--cols <n>', 'PTY columns')
+    .option('--rows <n>', 'PTY rows')
+    .option('--backend <mode>', 'auto|pty|pipe')
     .option('--attach', 'attach immediately after creating the task')
     .option('--wait', 'wait for the task to finish and exit with its code')
     .action(async (commandArgs: string[] | undefined, options: RunOptions) => {
       const args = commandArgs ?? [];
-      if (args.length === 0) usageError('run requires a command, e.g. taskify run -- npm run dev');
+      const unit = options.unit ? loadUnit(options.unit) : null;
+      if (!unit && args.length === 0) usageError('run requires a command, e.g. taskify run -- npm run dev');
       if (options.argv && options.shell) usageError('--shell and --argv cannot be used together');
       if (options.attach && options.wait) usageError('--attach and --wait cannot be used together');
 
       const globalOptions = program.opts<GlobalOptions>();
-      if (options.attach && globalOptions.json) usageError('--attach cannot be combined with --json');
       const client = clientFor(program);
-      const timeoutMs = parseDuration(options.timeout);
-      // 单个参数通常是用户引号包住的 shell 表达式（含 &&、|、重定向等）；
-      // 多参数保持 argv 直连，避免误解释参数。--argv 可强制直连。
-      const useShell = options.argv ? false : options.shell === true || args.length === 1;
+
+      let command: string[];
+      let useShell: boolean;
+      let taskName: string | undefined;
+      let cwd: string;
+      let timeoutMs: number | undefined;
+      let env: Record<string, string>;
+      let cols: number;
+      let rows: number;
+      let backend: BackendPreference;
+      let attachAfter: boolean;
+
+      if (unit) {
+        if (unit.commandWasString && args.length > 0) {
+          usageError(`unit "${unit.key}" uses a shell-string command; pass arguments in unit.json instead`);
+        }
+        command = [...unit.command, ...args];
+        useShell = options.argv ? false : options.shell ?? unit.manifest.shell ?? unit.commandWasString;
+        taskName = options.name ?? unit.manifest.name ?? unit.key;
+        cwd = resolveUnitCwd(unit, options.cwd);
+
+        const unitTimeout = unit.manifest.timeout;
+        timeoutMs =
+          options.timeout !== undefined
+            ? parseDuration(options.timeout)
+            : typeof unitTimeout === 'number'
+              ? unitTimeout
+              : unitTimeout !== undefined
+                ? parseDuration(unitTimeout)
+                : undefined;
+
+        env = { ...(unit.manifest.env ?? {}), ...parseEnvPairs(options.env) };
+        cols = parseRange(options.cols ?? unit.manifest.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS);
+        rows = parseRange(options.rows ?? unit.manifest.rows, 'rows', MIN_ROWS, MAX_ROWS, DEFAULT_ROWS);
+        backend = parseBackend(options.backend ?? unit.manifest.backend ?? 'auto');
+        attachAfter = options.attach ?? unit.manifest.attach ?? false;
+      } else {
+        command = args;
+        // 单个参数通常是用户引号包住的 shell 表达式（含 &&、|、重定向等）；
+        // 多参数保持 argv 直连，避免误解释参数。--argv 可强制直连。
+        useShell = options.argv ? false : options.shell === true || args.length === 1;
+        taskName = options.name;
+        cwd = resolvePath(options.cwd ?? process.cwd());
+        timeoutMs = parseDuration(options.timeout);
+        env = parseEnvPairs(options.env);
+        cols = parseRange(options.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS);
+        rows = parseRange(options.rows, 'rows', MIN_ROWS, MAX_ROWS, DEFAULT_ROWS);
+        backend = parseBackend(options.backend ?? 'auto');
+        attachAfter = options.attach === true;
+      }
+
+      if (attachAfter && options.wait) usageError('--attach and --wait cannot be used together');
+      if (attachAfter && globalOptions.json) usageError('--attach cannot be combined with --json');
+      if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
+        usageError('timeout must be a non-negative duration');
+      }
+
       const request: CreateTaskRequest = {
-        command: args,
+        command,
         shell: useShell,
-        cwd: resolvePath(options.cwd ?? process.cwd()),
-        env: parseEnvPairs(options.env),
-        cols: parseRange(options.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS),
-        rows: parseRange(options.rows, 'rows', MIN_ROWS, MAX_ROWS, DEFAULT_ROWS),
-        backend: parseBackend(options.backend),
-        ...(options.name ? { name: options.name } : {}),
+        cwd,
+        env,
+        cols,
+        rows,
+        backend,
+        ...(taskName ? { name: taskName } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       };
 
       let task = await client.createTask(request);
 
-      if (options.attach) {
+      if (attachAfter) {
         process.stdout.write(`${out.bold(task.id)} ${task.name} (${task.status}, ${task.mode})\n`);
         await attachTask(client, task.id, { readOnly: false, replayBytes: 65536 });
         return;
@@ -266,12 +323,100 @@ function registerRun(program: Command): void {
         process.stdout.write(`${task.id} ${out.statusText(task.status)} exit=${task.exitCode ?? '-'}\n`);
       } else {
         process.stdout.write(`${out.bold(task.id)} ${task.name} (${task.status}, ${task.mode})\n`);
+        if (unit) process.stdout.write(`  unit: ${unit.key}\n`);
         process.stdout.write(`  cwd: ${task.cwd}\n`);
         process.stdout.write(`  next: taskify attach ${task.id} | taskify logs ${task.id} -f | taskify wait ${task.id}\n`);
       }
 
       if (options.wait) process.exitCode = exitCodeForTask(task);
     });
+}
+
+function registerUnit(program: Command): void {
+  const unit = program.command('unit').description('list or inspect .taskify units');
+
+  unit
+    .command('list')
+    .description('list available units')
+    .action(() => {
+      const units = listUnits();
+      const globalOptions = program.opts<GlobalOptions>();
+      const rows = units.map((item) => ({
+        key: item.key,
+        name: item.manifest.name ?? item.key,
+        timeout: formatUnitTimeout(item.manifest.timeout),
+        source: relative(process.cwd(), item.file) || item.file,
+        description: item.manifest.description ?? '',
+      }));
+
+      if (globalOptions.json) {
+        out.printJson(rows);
+        return;
+      }
+
+      if (rows.length === 0) {
+        const dirs = unitSearchDirs();
+        const searched = dirs.length > 0 ? dirs.join(', ') : 'no .taskify/units directory found';
+        process.stdout.write(out.dim(`no units found; searched: ${searched}`) + '\n');
+        return;
+      }
+
+      out.printTable(
+        ['NAME', 'TIMEOUT', 'SOURCE', 'DESCRIPTION'],
+        rows.map((row) => [
+          row.name,
+          row.timeout,
+          out.truncate(row.source, 40),
+          out.truncate(row.description, 60),
+        ]),
+      );
+    });
+
+  unit
+    .command('show')
+    .description('show one unit definition')
+    .argument('<name>', 'unit name')
+    .action((name: string) => {
+      const loaded = loadUnit(name);
+      const resolvedCwd = resolveUnitCwd(loaded);
+      const globalOptions = program.opts<GlobalOptions>();
+
+      if (globalOptions.json) {
+        out.printJson({
+          key: loaded.key,
+          source: loaded.file,
+          manifest: loaded.manifest,
+          command: loaded.command,
+          shell: loaded.manifest.shell ?? loaded.commandWasString,
+          cwd: resolvedCwd,
+        });
+        return;
+      }
+
+      const rows: Array<[string, string]> = [
+        ['key', loaded.key],
+        ['name', loaded.manifest.name ?? loaded.key],
+        ['source', loaded.file],
+        ['description', loaded.manifest.description ?? '-'],
+        ['timeout', formatUnitTimeout(loaded.manifest.timeout)],
+        ['cwd', resolvedCwd],
+        ['command', loaded.command.join(' ')],
+        ['shell', String(loaded.manifest.shell ?? loaded.commandWasString)],
+        ['backend', loaded.manifest.backend ?? 'auto'],
+        ['cols', String(loaded.manifest.cols ?? DEFAULT_COLS)],
+        ['rows', String(loaded.manifest.rows ?? DEFAULT_ROWS)],
+        ['attach', String(loaded.manifest.attach ?? false)],
+      ];
+      const width = Math.max(...rows.map(([key]) => key.length));
+      for (const [key, value] of rows) {
+        process.stdout.write(`${out.bold(key.padEnd(width))}  ${value}\n`);
+      }
+    });
+}
+
+function formatUnitTimeout(timeout: string | number | undefined): string {
+  if (timeout === undefined) return '-';
+  return typeof timeout === 'number' ? `${timeout}ms` : timeout;
 }
 
 function registerLs(program: Command): void {
@@ -962,7 +1107,7 @@ function parsePositiveInt(value: string, name: string, min: number, max: number)
   return parseRange(value, name, min, max, min);
 }
 
-function parseRange(value: string | number, name: string, min: number, max: number, fallback: number): number {
+function parseRange(value: string | number | undefined, name: string, min: number, max: number, fallback: number): number {
   if (value === undefined || value === '') return fallback;
   const parsed = typeof value === 'number' ? value : Number(value);
   if (!Number.isInteger(parsed) || parsed < min || parsed > max) {

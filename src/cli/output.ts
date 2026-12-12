@@ -115,6 +115,7 @@ export function printTask(task: Task): void {
     ['ended', task.endedAt ?? '-'],
     ['exit', task.exitCode === null ? '-' : String(task.exitCode)],
     ['signal', task.signal ?? '-'],
+    ['timeout', task.timeoutMs > 0 ? formatDuration(task.timeoutMs) : '-'],
     ['revision', String(task.revision)],
     ['updated', task.updatedAt],
     ['log', task.logFile],

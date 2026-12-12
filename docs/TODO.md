@@ -7,9 +7,10 @@
 - M1 已实现：daemon/CLI、PTY/pipe 会话、日志保留、数字任务 ID、`ack` 签收、任务自更新、SSE 事件与回放、任务 token、systemd reload。
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
+- Unit 模板完成：`.taskify/units`、`run --unit`、`unit list/show`，本机 `git-push-retry`（安装于 `~/.taskify/units`，6h 超时、指数退避、状态上报）。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
-- 测试：42 个用例通过（单元 + 进程内 API/WebSocket 集成）。
+- 测试：47 个用例通过（单元 + 进程内 API/WebSocket 集成）。
 - 运行环境：系统级 `taskifyd.service`（`User=zhann`，监听 `127.0.0.1:7420`），实测 `ptyAvailable=true`。
 
 ## P0：下一步优先做
@@ -81,10 +82,11 @@
 - [x] attach WebSocket：hello、环形缓冲回放、实时输出、二进制输入、resize、read-only、多客户端、Ctrl-] detach。
 - [x] attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收。
 - [x] send `--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`、pty/pipe 换行区分。
+- [x] Unit 模板：`.taskify/units` 搜索/解析、`run --unit`、`unit list/show`、本机 `git-push-retry`（`~/.taskify/units`）。
 - [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
 - [x] systemd unit 改为 `After=network.target`，移除 `network-online.target` 等待。
-- [x] 42 个测试。
+- [x] 47 个测试。
 
 ## 建议顺序
 

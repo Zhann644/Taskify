@@ -57,6 +57,67 @@ taskify --help
   ```
 - `--shell` 和 `--argv` 互斥。命令自身的选项放在 `--` 之后，避免被 taskify 解析。
 
+## Unit（打包好的任务）
+
+把 command、name、timeout、cwd、env 等打包进 `.taskify`，下次直接按名字运行：
+
+```bash
+taskify unit list
+taskify unit show git-push-retry
+taskify run --unit git-push-retry
+taskify run --unit git-push-retry -- origin main   # 额外参数 append 给命令
+```
+
+查找顺序：`TASKIFY_UNITS_DIR` → 从当前目录向上最近的 `.taskify/units` → `~/.taskify/units`。名称冲突时先找到的优先。
+
+目录结构：
+
+```text
+.taskify/units/<name>/
+├── unit.json
+└── run.sh        # command 省略时默认执行 ./run.sh
+```
+
+`unit.json` 字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 任务显示名，默认 unit 名 |
+| `description` | `unit list` 展示用 |
+| `command` | shell 字符串或 argv 数组；省略时用 `./run.sh` |
+| `cwd` | 相对 unit 目录解析；默认调用者当前目录 |
+| `env` | 额外环境变量 |
+| `shell` | 是否强制 shell |
+| `timeout` | `30s`/`10m`/`6h`，数字表示毫秒 |
+| `cols` / `rows` | PTY 尺寸 |
+| `backend` | `auto` / `pty` / `pipe` |
+| `attach` | 创建后立即 attach |
+
+- CLI 参数覆盖 unit：`--name`、`--cwd`、`--timeout`、`--env`、`--backend`、`--cols`、`--rows`、`--attach`
+- 数组 command 会 append 额外参数；shell 字符串 command 不允许追加参数，避免注入歧义
+- unit 在 **CLI 端**展开；如果用远程 server，脚本路径和 `cwd` 也必须在 server 上存在
+
+### 本机 git-push-retry（~/.taskify）
+
+unit 定义**不在仓库里**，安装在当前用户的 home：
+
+```text
+~/.taskify/units/git-push-retry/
+├── unit.json
+└── run.sh
+```
+
+`taskify unit list` 会从 home 找到它；换机器/重新 clone 时需要重新放置这个 unit。
+
+```bash
+taskify run --unit git-push-retry
+```
+
+- 6 小时超时、指数退避（30s → 300s 封顶）、失败时 `taskify update --state retrying`
+- 成功后 `state=done`，任务退出
+- 注意：**现在运行会真的尝试 push**；等 GitHub 恢复后再用
+- 原 `~/originals-tools/git-push-retry.sh` 的 `[ -n TASKIFY ]` 永远为真（少了 `$` 和引号），unit 版已修正为 `[ -n "${TASKIFY:-}${TASKIFY_TASK_ID:-}" ]`（兼容旧 daemon），并补了引号与退避
+
 ## 任务 ID
 
 新任务使用递增数字 ID：`1`、`2`、`42`，直接输入即可：
@@ -207,7 +268,8 @@ taskify --server local ...
 
 ```
 serve           启动 daemon
-run             提交任务（默认后台）
+run             提交任务（默认后台，--unit 运行打包任务）
+unit            unit list / show，查看 .taskify 模板
 ls / status     列表 / 详情（默认包含已结束任务）
 logs            日志，-f 跟随
 attach          接管运行中任务终端，Ctrl-] detach
@@ -237,7 +299,7 @@ npm test
 npm run build
 ```
 
-当前测试：42 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
+当前测试：47 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、unit 解析、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

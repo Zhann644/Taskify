@@ -235,10 +235,11 @@ fi
 taskify
 ├── serve                   启动 daemon（--daemon 后台）
 ├── down                    停止 daemon
-├── run [-- cmd...]         提交任务（默认 detach）
+├── run [-- cmd...]         提交任务（默认 detach，--unit 运行打包任务）
 │     --name <n>  --cwd <p>  --env K=V  --shell|--argv
-│     --timeout <dur>  --cols/--rows  --backend
+│     --unit <name>  --timeout <dur>  --cols/--rows  --backend
 │     --attach（提交后立即 attach）  --wait（等待结束并返回退出码）
+├── unit list|show          查看 .taskify/units 打包任务
 ├── ls [--running] [--all]  列出任务（默认含已结束任务，运行中优先）
 ├── status <id> [--json]    查看单任务详情
 ├── logs <id> [--tail N] [-f]
@@ -252,6 +253,7 @@ taskify
 ├── kill <id>               强制 SIGKILL
 ├── rm <id> [--force]       强制删除（运行中需 force）
 ├── ack [id...] [--all]     签收已结束任务，删除任务记录与日志
+├── unit list|show          查看 .taskify/units 打包任务
 ├── token [--show]          查看/生成服务端 token（本机）
 ├── config get|set|list     客户端服务器配置
 ├── doctor                  连通性、版本、PTY 能力自检
@@ -291,6 +293,33 @@ taskify
 - 默认人类可读：颜色 + 表格；`--json` 输出稳定 JSON 供脚本消费。
 - `NO_COLOR` 生效；非 TTY 自动关闭颜色。
 - 错误统一 `taskify: <message>` 前缀，连接类错误附带排查建议（`taskify doctor`）。
+
+### 5.5 Unit 模板
+
+Unit 把 command、name、timeout、cwd、env、backend 等打包成可复用模板，放在 `.taskify/units/<name>/`：
+
+```text
+.taskify/units/git-push-retry/
+├── unit.json
+└── run.sh
+```
+
+```json
+{
+  "name": "git-push-retry",
+  "description": "Retry git push with exponential backoff",
+  "command": ["./run.sh"],
+  "cwd": "../../..",
+  "timeout": "6h"
+}
+```
+
+- 搜索顺序：`TASKIFY_UNITS_DIR` → 从 cwd 向上最近的 `.taskify/units` → `~/.taskify/units`；先找到的优先。
+- `command` 为字符串时默认 shell 执行；为数组时默认 argv 直连；省略时使用 `./run.sh`。
+- `command` 数组支持在运行命令后追加参数：`taskify run --unit git-push-retry -- origin main`。
+- CLI 参数覆盖 unit 字段；`unit.json` 未知字段报错，避免拼写错误。
+- unit 在 CLI 端展开；远程 server 上必须存在对应脚本和 `cwd`。
+- 内置示例 `git-push-retry` 安装在本机 `~/.taskify/units`：6h 超时、30s→300s 指数退避、任务内更新 state，修复了原脚本 `[ -n TASKIFY ]` 永远为真的问题。
 
 ---
 
@@ -619,6 +648,7 @@ src/
 │   ├── program.ts           # commander 注册、全局选项
 │   ├── commands/            # run/list/attach/serve/... 每个命令一文件
 │   ├── attach.ts            # raw mode、detach 键、resize、WS 生命周期
+│   ├── units.ts             # .taskify/units 搜索、解析与校验
 │   └── output.ts            # 表格 / JSON / 颜色 / 错误格式化
 ├── client/
 │   ├── api.ts               # fetch 封装（超时、错误映射）
@@ -657,7 +687,7 @@ tests/
 
 | 层级 | 内容 | 说明 |
 | --- | --- | --- |
-| 单元 | Store 原子写/恢复、环形缓冲裁剪、ID、配置优先级、参数校验 | 纯函数，快 |
+| 单元 | Store 原子写/恢复、环形缓冲裁剪、ID、配置优先级、unit 解析、参数校验 | 纯函数，快 |
 | 集成 | 临时目录起进程内 server（pipe backend），用 `fetch` 走完整 API；`sh -c 'echo hi; exit 3'` 验证状态与退出码 | 不依赖 PTY |
 | WS | 用 `ws` 客户端连 attach，验证 hello/回放/输入/关闭不杀任务 | pipe backend 即可 |
 | E2E | `npm run build` 后 spawn `node dist/index.js ...` 黑盒 | 覆盖 bin 与参数解析 |
@@ -667,7 +697,7 @@ tests/
 
 ## 12. 里程碑
 
-- **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
+- **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、unit 模板、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
 - **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（attach/detach、回放、resize、read-only、多客户端已实现；Arch 真机完成 raw mode、Ctrl-]、sudo 交互验收）
 - **M3 远程**：TLS、`serve --daemon`、systemd 模板、`doctor`、webhook sink。（`doctor` 已实现，其余待做）
 - **M4 加固**：超时、并发限制、错误码统一、e2e、PTY 真机验收；v2 再评估 supervisor 保活。
@@ -694,13 +724,13 @@ tests/
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，42 个用例通过（单元 + 进程内 API/WebSocket 集成）
+- 测试：vitest 5.1.2，47 个用例通过（单元 + 进程内 API/WebSocket 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 
 ## 附录 B：M1 实现状态
 
-已实现并通过冒烟测试的命令：`serve`、`run`、`ls`、`status`、`logs`（含 `-f`）、`attach`、`send`、`update`、`events`、`watch`、`wait`、`stop`、`kill`、`ack`、`rm`、`token`、`config`、`doctor`、`down`、`version`。
+已实现并通过冒烟测试的命令：`serve`、`run`、`unit list|show`、`ls`、`status`、`logs`（含 `-f`）、`attach`、`send`、`update`、`events`、`watch`、`wait`、`stop`、`kill`、`ack`、`rm`、`token`、`config`、`doctor`、`down`、`version`。
 
 已验证：
 
@@ -713,6 +743,7 @@ tests/
 - attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收；
 - `TASKIFY=<id>` 环境标记与 `TASKIFY_TASK_ID` 注入；
 - `send --stdin` / `--wait-for` 与 pipe 换行修复；
+- `.taskify/units` 模板解析、`run --unit`、`unit list/show`；本机 `git-push-retry` 安装于 `~/.taskify/units`（修复原脚本判断 bug，带 6h 超时和指数退避）；
 - stop 的 SIGTERM→SIGKILL 升级、timeout、rm、token --save、down。
 
 待做：TLS、`serve --daemon`、webhook/桌面桥 sink、真实 PTY 冒烟测试。
