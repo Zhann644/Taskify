@@ -16,6 +16,7 @@
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
 - Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；本机 `git-push-retry` 共享给所有客户端。
 - Windows 客户端排期：Tauri 2 + Rust 侧 HTTP/SSE/WS，token 存 Credential Manager；GitHub Actions `windows-latest` 构建 MSI/NSIS。
+- Windows 客户端初版已落地：Tauri 2 + React + xterm.js、Rust 侧 HTTP/SSE/WS、token 存 Windows Credential Manager、任务/日志/attach/units、GitHub Actions Windows 构建 workflow。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
 - 测试：50 个用例通过（单元 + 进程内 API/WebSocket 集成）。
@@ -44,14 +45,17 @@
 - [ ] token 轮换命令；记录 token 的创建时间/指纹（不记录明文）。
 - [ ] 远程客户端连接失败时的诊断提示（MagicDNS/IP、防火墙、token）。
 
-## P1：Windows 客户端（下一轮）
+## P1：Windows 客户端（进行中）
 
-- [ ] Tauri 2 + React/Svelte + Vite + xterm.js。
-- [ ] Rust 侧负责 HTTP/SSE/WebSocket；token 存 Windows Credential Manager，不进前端。
-- [ ] 任务列表、新建、logs follow、attach、ack、unit 列表/运行。
-- [ ] 托盘常驻、Windows toast、开机启动、自动重连。
-- [ ] GitHub Actions `windows-latest` + `tauri-apps/tauri-action`，产出 MSI/NSIS。
-- [ ] WebView2 说明：Win11 自带；Win10 安装器 bootstrapper。
+- [x] Tauri 2 + React + Vite + xterm.js 脚手架。
+- [x] Rust 侧 HTTP/SSE/WebSocket；token 存 Windows Credential Manager，不进前端。
+- [x] 任务列表、新建、logs follow、attach、ack、stop/kill/remove、unit 列表/运行、Settings。
+- [x] SSE 自动重连与 `Last-Event-ID`、轮询兜底。
+- [x] GitHub Actions `windows-latest` + `tauri-apps/tauri-action`，产出 MSI/NSIS。
+- [ ] 第一次 Actions 构建验证并修复 Windows 编译/打包问题。
+- [ ] 托盘常驻、Windows toast、开机启动、自动更新。
+- [ ] unit 编辑 UI、任务搜索增强。
+- [ ] WebView2 说明与安装器验收（Win10/11）。
 
 ## P2：值得排期
 
@@ -79,14 +83,14 @@
 - [ ] 日志轮转只保留一个 `.1` 备份。
 - [ ] 数字 ID 可枚举；安全性依赖 token 与 Tailscale ACL，不依赖 ID 随机性。
 - [ ] 数字 ID 默认不复用（防止旧引用/事件混到新任务）；如确需回收 ID，需要显式设计。
-- [ ] Windows 客户端尚未实现；macOS 未验收。
+- [ ] Windows 客户端安装包尚未完成真机验收；托盘/toast/自动更新未做。
 - [ ] 没有 shell completion。
 - [ ] 单元测试覆盖 store/事件/配置/unit/API，CLI 参数解析主要靠冒烟测试。
 
 ## 建议顺序
 
-1. Windows Tauri 客户端 + GitHub Actions 构建。
-2. Windows toast/托盘/开机启动与自动重连。
+1. 验证 Windows Actions 构建，安装 MSI/NSIS 真机跑通。
+2. Windows 托盘/toast/开机启动/自动重连。
 3. server 端 unit 写接口（GUI 管理 unit）。
 4. 导出、prune、搜索/标签。
 

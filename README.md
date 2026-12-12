@@ -268,6 +268,22 @@ taskify --server prod ls
 - 主机防火墙只放行 tailscale0；Tailscale ACL 限制到自己的设备。
 - Windows 客户端将复用同一 URL + token。
 
+## Windows 客户端
+
+源码在 [desktop/](desktop/)，Tauri 2 + React + xterm.js：
+
+- Rust 侧负责 HTTP / SSE / WebSocket，admin token 存 Windows Credential Manager，不进入 webview
+- 任务列表、新建、日志、attach 终端、unit 列表/运行、stop/kill/ack/remove
+- Settings 里填 Tailscale URL + token
+
+构建：
+
+- GitHub Actions：`.github/workflows/windows-client.yml`，`windows-latest` 产出 MSI + NSIS，artifact 名 `taskify-windows`
+- 本地（Windows）：Node 22+、Rust、VS Build Tools C++、WebView2，然后 `cd desktop && npm install && npm run tauri build`
+- Tauri 不能从 Linux 交叉编译到 Windows，所以本地 Linux 只用于前端构建和开发
+
+最终用户安装：MSI/NSIS + WebView2（Win11 自带；Win10 安装器可自动 bootstrap）。
+
 ## 命令
 
 ```

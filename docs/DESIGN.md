@@ -319,6 +319,17 @@ Unit 定义放在 **daemon 主机**的 `~/.taskify/units`（或 `TASKIFY_UNITS_D
 - CLI 参数覆盖 unit 字段；`unit.json` 未知字段报错。
 - 内置示例 `git-push-retry` 安装在本机 `~/.taskify/units`：6h 超时、30s→300s 指数退避、任务内更新 state，修复了原脚本 `[ -n TASKIFY ]` 永远为真的问题。
 
+### 5.6 Windows 客户端
+
+`desktop/` 是 Tauri 2 + React + xterm.js 客户端：
+
+- Rust 侧统一持有 HTTP、SSE、WebSocket 连接；token 存 Windows Credential Manager，不返回给前端。
+- 前端只通过 Tauri commands 拿任务/unit/日志，通过事件接收 SSE 和 attach 输出。
+- 任务列表、新建、logs follow、attach 终端、stop/kill/ack/remove、units、Settings。
+- SSE 断线重连带 `Last-Event-ID`；5s 轮询兜底。
+- GitHub Actions `windows-latest` + `tauri-apps/tauri-action` 构建 MSI/NSIS。
+- 还没有托盘/toast/开机启动/自动更新；下一阶段补。
+
 ---
 
 ## 6. 协议设计
@@ -679,6 +690,11 @@ tests/
 ├── unit/                    # store、buffer、config、参数校验
 ├── integration/             # 进程内 server + pipe backend + fetch/WS
 └── e2e/                     # 构建后 dist 二进制黑盒
+desktop/                     # Windows 客户端
+├── src/                     # React UI、xterm.js、Tauri invoke 封装
+├── src-tauri/src/lib.rs     # HTTP/SSE/WS 代理、Credential Manager、commands
+├── src-tauri/tauri.conf.json
+└── package.json
 ```
 
 构建产物：`dist/index.js`（ESM、shebang、sourcemap），`node-pty` 作为 external 依赖随 npm 安装，其余依赖保持 external（由 npm 解析）。
@@ -701,7 +717,7 @@ tests/
 
 - **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、unit 模板、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
 - **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（attach/detach、回放、resize、read-only、多客户端已实现；Arch 真机完成 raw mode、Ctrl-]、sudo 交互验收）
-- **M3 远程/客户端**：server 端 units API（已实现）、Tailscale 直连、Windows Tauri 客户端、GitHub Actions 构建；明确不做 TLS/多用户/反向代理。
+- **M3 远程/客户端**：server 端 units API（已实现）、Tailscale 直连、Windows Tauri 客户端初版 + GitHub Actions 构建 workflow；明确不做 TLS/多用户/反向代理。
 - **M4 加固**：超时、并发限制、错误码统一、e2e、PTY 真机验收；v2 再评估 supervisor 保活。
 
 ---
