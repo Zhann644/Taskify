@@ -15,7 +15,7 @@
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
 - Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；未填字段遵循普通 run 默认（cwd/name/timeout 不强制覆盖）。
-- Windows 客户端：黑白灰任务列表 + 居中设置弹窗（约 560px、80vh、内部滚动、Esc/遮罩/焦点管理）、统一内联 SVG 图标、已完成任务只读输出、Unit 自定义 listbox、远端目录选择器（`/v1/fs`）、终端风格 CodeEditor、单实例、托盘/关闭到托盘、可选开机自启、静音系统通知（按状态/范围/单任务订阅）、自定义确认框；Actions run `48971415919` 成功，artifact 约 4.46 MB。
+- Windows 客户端：黑白灰任务列表 + 居中设置弹窗（约 560px、80vh、内部滚动、Esc/遮罩/焦点管理）、统一内联 SVG 图标、已完成任务只读输出、Unit 自定义 listbox、远端目录选择器（`/v1/fs`）、终端风格 CodeEditor、单实例、托盘/关闭到托盘、可选开机自启、静音系统通知（按状态/范围/单任务订阅）、自定义确认框；Actions run `48975624360` 成功，artifact 约 4.70 MB。
 - Windows 交付包：MSI/NSIS 已生成；最新 MSI 在主机 `artifacts/` 下（本地忽略，不提交）。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
@@ -63,7 +63,7 @@
 - [x] 托盘：透明底黑图标、左键列表、右键列表/设置/开机自启/退出；关闭隐藏到托盘。
 - [x] 可选开机自启（默认关闭），托盘菜单勾选；自启带 `--hidden`。
 - [x] 静音 Windows 系统通知 + 状态/范围/单任务订阅控制。
-- [x] GitHub Actions `windows-latest` 构建 MSI/NSIS，artifact 上传通过（run `48971415919`）。
+- [x] GitHub Actions `windows-latest` 构建 MSI/NSIS，artifact 上传通过（run `48975624360`）。
 - [ ] **真机安装验收**（Windows 10/11，MSI 和 NSIS 至少各一台/一次）：
   - [ ] WebView2、安装/卸载、开始菜单和快捷方式正常。
   - [ ] Settings 弹窗：尺寸、Esc/遮罩关闭、焦点、radio/checkbox 不再巨大。
@@ -148,7 +148,7 @@
 - [x] Unit：server 端 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；`git-push-retry` 共享给所有客户端。
 - [x] Unit 未填字段遵循普通 run 默认：cwd/name/timeout 不强制覆盖。
 - [x] Windows 客户端：简化列表/设置、设置弹窗、统一 SVG 图标、托盘、可选自启、静音通知订阅、自定义确认框、黑白灰重设计。
-- [x] Windows Actions 构建与 MSI/NSIS artifact 验证（run `48971415919`）。
+- [x] Windows Actions 构建与 MSI/NSIS artifact 验证（run `48975624360`）。
 - [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
 - [x] systemd unit 改为 `After=network.target`，移除 `network-online.target` 等待。
