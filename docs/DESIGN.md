@@ -243,7 +243,7 @@ taskify
 ├── status <id> [--json]    查看单任务详情
 ├── logs <id> [--tail N] [-f]
 ├── attach <id> [--read-only] [--tail N]
-├── send <id> <data> [--enter]
+├── send <id> [data...] [--enter] [--stdin] [--wait-for regex]
 ├── update [id]             更新 state/message/progress/data（任务内可省略 id）
 ├── events [--task <id>]    订阅事件流（--types 过滤，--json 输出 NDJSON）
 ├── watch <id>              跟踪单任务状态，结束即退出
@@ -266,7 +266,7 @@ taskify
 - **窗口 resize**：客户端监听 `process.stdout` 的 `resize` 事件，发送 `{type:"resize",cols,rows}` 控制帧。
 - **多个 attach 客户端**：输出广播；输入默认共享（tmux 风格），`--read-only` 可只读旁听。最后一个客户端 detach 不影响任务。
 - **`logs` 与 `attach` 的区别**：`logs` 读日志文件（可管道、可 `-f`），`attach` 是实时交互流并回放内存环形缓冲。
-- **`send`**：把字符串写入 PTY stdin，`--enter` 追加 `\r`，用于批处理回答提示（如 `Y` / `yes`）。
+- **`send`**：把字符串写入 PTY/stdin；`--enter` 在 PTY 下追加 `\r`、pipe 下追加 `\n`；`--stdin` 从管道读到 EOF（避免密码进 argv/history）；`--wait-for <regex>` 轮询日志直到匹配再发送，`--wait-timeout` 默认 30s。
 - **`update`**：任务内调用时自动使用注入的 `TASKIFY_TASK_ID/TOKEN/API_URL`；也支持管理员指定任务 ID。更新立即落盘并广播 `task.state_updated` 事件。
 - **`events`**：消费 SSE，断线自动重连并携带 `Last-Event-ID`；服务端无法补齐时收到 `server.reset`，客户端可用 `ls` 重新对齐。`--task` 过滤单任务，`--types` 过滤事件类型。新连接会先收到缓冲内的最近事件。
 - **`watch`**：`events --task <id>` 的便捷形式，遇到 `task.exited` 自动退出并打印最终状态。
@@ -694,7 +694,7 @@ tests/
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，41 个用例通过（单元 + 进程内 API/WebSocket 集成）
+- 测试：vitest 5.1.2，42 个用例通过（单元 + 进程内 API/WebSocket 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 
@@ -712,6 +712,7 @@ tests/
 - attach WebSocket 回放、实时广播、二进制输入、resize、read-only、detach 不杀任务；
 - attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收；
 - `TASKIFY=<id>` 环境标记与 `TASKIFY_TASK_ID` 注入；
+- `send --stdin` / `--wait-for` 与 pipe 换行修复；
 - stop 的 SIGTERM→SIGKILL 升级、timeout、rm、token --save、down。
 
 待做：TLS、`serve --daemon`、webhook/桌面桥 sink、真实 PTY 冒烟测试。

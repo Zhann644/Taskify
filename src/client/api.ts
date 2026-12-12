@@ -1,3 +1,4 @@
+import { isTerminalStatus } from '../shared/protocol';
 import type { CreateTaskRequest, ServerInfo, Task, TaskStateUpdate } from '../shared/types';
 
 export class ApiError extends Error {
@@ -136,6 +137,27 @@ export class ApiClient {
     };
   }
 
+  /**
+   * 轮询任务日志直到匹配 pattern，用于等待 sudo 提示等场景。
+   * 只读取最后 256 KiB，避免每次拉取整个日志。
+   */
+  async waitForOutput(id: string, pattern: RegExp, timeoutMs = 30_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const chunk = await this.getLogs(id, { tail: 256 * 1024 });
+      if (pattern.test(chunk.data.toString('utf8'))) return;
+
+      const task = await this.getTask(id);
+      if (isTerminalStatus(task.status)) {
+        throw new Error(`task ${id} is ${task.status} before output matched /${pattern.source}/`);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`timed out waiting for task ${id} output to match /${pattern.source}/`);
+      }
+      await sleep(150);
+    }
+  }
+
   async *streamEvents(options: StreamEventsOptions = {}): AsyncGenerator<SseEvent, void, unknown> {
     const params = new URLSearchParams();
     if (options.task) params.set('task', options.task);
@@ -253,4 +275,8 @@ function parseSseBlock(block: string): SseEvent | null {
     // 非 JSON 事件数据按字符串处理。
   }
   return { type, id, data };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

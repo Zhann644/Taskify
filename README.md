@@ -162,6 +162,26 @@ taskify run --attach 'sudo -S pacman -Syu'  # Arch 交互式 sudo
 - 多个 attach 客户端共享输入；`--read-only` 只接收输出。
 - 只有运行中的任务可以 attach；已结束任务用 `taskify logs` / `status` 查看。
 
+## 向任务输入（send）
+
+```bash
+taskify send 42 'Y' --enter              # 回答 Yes/No
+taskify send 42 --enter                  # 只发回车（提交已输入内容）
+
+read -rsp 'sudo password: ' PW; echo
+printf '%s' "$PW" | taskify send 42 --stdin --enter   # 密码不进 argv
+unset PW
+```
+
+- `--stdin`：从管道读取直到 EOF，最多 64 KiB；密码不会出现在进程参数和 shell history 里。
+- `--wait-for <regex>`：轮询任务日志，匹配到正则后再发送，适合等 `[sudo] password` 提示：
+  ```bash
+  printf '%s' "$PW" | taskify send 42 --stdin --wait-for 'password' --wait-timeout 30s --enter
+  ```
+- `--enter` 在 PTY 下追加 `\r`、pipe 下追加 `\n`；如果数据本身以换行结尾则不会重复追加。
+- sudo 会关闭回显，发送后终端不会显示密码；用 `taskify logs 42 -f` 或 `attach` 观察结果。
+- 交互式任务更推荐 `taskify attach 42`，不用关心输入时机。
+
 ## 远程使用
 
 ```bash
@@ -197,7 +217,7 @@ wait            等待并按任务退出码退出
 stop / kill     优雅停止 / 强杀
 ack             签收已结束任务，删除记录与日志
 rm              强制删除任务与日志
-send            向 stdin 写输入
+send            向任务 stdin 写输入（--stdin 安全读取）
 token           读取/保存服务端 token（本机）
 config          客户端配置
 doctor          连通性、PTY、事件序号自检
@@ -217,7 +237,7 @@ npm test
 npm run build
 ```
 
-当前测试：41 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入，以及进程内 HTTP/SSE 集成。
+当前测试：42 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

@@ -17,6 +17,7 @@ import { DEFAULT_HOST, DEFAULT_PORT, MAX_CONCURRENT_TASKS, OUTPUT_RING_BYTES, st
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
+  INPUT_MAX_BYTES,
   MAX_COLS,
   MAX_ROWS,
   MIN_COLS,
@@ -76,6 +77,9 @@ interface LogsOptions {
 
 interface SendOptions {
   enter?: boolean;
+  stdin?: boolean;
+  waitFor?: string;
+  waitTimeout: string;
 }
 
 interface UpdateOptions {
@@ -263,7 +267,7 @@ function registerRun(program: Command): void {
       } else {
         process.stdout.write(`${out.bold(task.id)} ${task.name} (${task.status}, ${task.mode})\n`);
         process.stdout.write(`  cwd: ${task.cwd}\n`);
-        process.stdout.write(`  next: taskify status ${task.id} | taskify logs ${task.id} -f | taskify wait ${task.id}\n`);
+        process.stdout.write(`  next: taskify attach ${task.id} | taskify logs ${task.id} -f | taskify wait ${task.id}\n`);
       }
 
       if (options.wait) process.exitCode = exitCodeForTask(task);
@@ -395,14 +399,38 @@ function registerAttach(program: Command): void {
 function registerSend(program: Command): void {
   program
     .command('send')
-    .description('write input to a running task')
+    .description('write input to a running task; use --stdin for secrets')
     .argument('<id>', 'task id')
     .argument('[data...]', 'input data')
     .option('--enter', 'submit the input (CR for pty, LF for pipe)')
+    .option('--stdin', 'read input from stdin until EOF (keeps secrets out of argv)')
+    .option('--wait-for <regex>', 'wait until the task log matches this regex before sending')
+    .option('--wait-timeout <duration>', 'timeout for --wait-for', '30s')
     .action(async (id: string, data: string[] | undefined, options: SendOptions) => {
-      const text = (data ?? []).join(' ');
-      if (text.length === 0 && options.enter !== true) usageError('send requires data or --enter');
+      const args = data ?? [];
+      if (options.stdin && args.length > 0) {
+        usageError('--stdin cannot be combined with positional data');
+      }
+
       const client = clientFor(program);
+
+      if (options.waitFor) {
+        let pattern: RegExp;
+        try {
+          pattern = new RegExp(options.waitFor);
+        } catch {
+          usageError('--wait-for must be a valid JavaScript regex');
+        }
+        const timeoutMs = parseDuration(options.waitTimeout) ?? 30_000;
+        await client.waitForOutput(id, pattern, timeoutMs);
+      }
+
+      let text = args.join(' ');
+      if (options.stdin) text = await readStdin();
+      if (text.length === 0 && options.enter !== true) {
+        usageError('send requires data, --stdin, or --enter');
+      }
+
       const bytes = await client.input(id, text, options.enter === true);
       if (program.opts<GlobalOptions>().json) out.printJson({ ok: true, bytes });
       else process.stdout.write(`sent ${bytes} bytes to ${id}\n`);
@@ -861,6 +889,20 @@ function parseEnvPairs(pairs: string[]): Record<string, string> {
     env[pair.slice(0, separator)] = pair.slice(separator + 1);
   }
   return env;
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    size += buffer.length;
+    if (size > INPUT_MAX_BYTES) {
+      usageError(`stdin exceeds the ${INPUT_MAX_BYTES}-byte input limit`);
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 function parseData(pairs: string[], json: string | undefined): Record<string, unknown> | undefined {

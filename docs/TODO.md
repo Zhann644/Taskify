@@ -6,36 +6,29 @@
 
 - M1 已实现：daemon/CLI、PTY/pipe 会话、日志保留、数字任务 ID、`ack` 签收、任务自更新、SSE 事件与回放、任务 token、systemd reload。
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
+- send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
-- 测试：41 个用例通过（单元 + 进程内 API/WebSocket 集成）。
+- 测试：42 个用例通过（单元 + 进程内 API/WebSocket 集成）。
 - 运行环境：系统级 `taskifyd.service`（`User=zhann`，监听 `127.0.0.1:7420`），实测 `ptyAvailable=true`。
 
 ## P0：下一步优先做
 
-### 1. send / 交互收尾
-
-- [x] pipe backend 下 `send --enter` 改为 `\n`（pty 仍为 `\r`），并加集成测试。
-- [ ] `send --stdin`：从管道读输入，避免密码进入 argv / shell history。
-- [ ] 可选 `--wait-for <regex>`：等 sudo 提示出现后再发送，降低过早输入被吞的概率。
-- [ ] 文档补充：sudo 关闭回显、先 `logs -f` 看提示、再 `send --enter`。
-- [x] 文档注明 Arch 使用 `pacman`，`apt` 示例仅适用于 Debian/Ubuntu。
-
-### 2. 真实 PTY 验收
+### 1. 真实 PTY 验收
 
 - [x] attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收（用 `sudo -S pacman -Syu`）。
 - [ ] resize、Ctrl-C、进程组终止在真实终端补验收。
 - [ ] 确认 pipe backend 仅在 PTY 不可用时降级，且状态里 `mode` 可见。
 - [ ] 补一个 PTY 冒烟测试（能力探测，不可用则 skip）。
 
-### 3. systemd / 部署
+### 2. systemd / 部署
 
 - [x] 从 `taskifyd.service` 移除 `Wants=/After=network-online.target`，只保留 `After=network.target`。
 - [ ] 仓库内提供 `deploy/taskifyd.service` 模板（system）和 `deploy/taskify.service`（user）模板。
 - [ ] 文档补充 `loginctl enable-linger`、PATH、state 目录、升级/回滚流程。
 - [ ] 可选：实现 `serve --daemon`（M3），不依赖 systemd 也能后台运行。
 
-### 4. 远程访问安全
+### 3. 远程访问安全
 
 - [ ] 内置 TLS（`--tls-cert/--tls-key`），或明确只支持 SSH 隧道/反向代理。
 - [ ] token 轮换命令；记录 token 的创建时间/指纹（不记录明文）。
@@ -64,7 +57,6 @@
 
 ## 已知问题 / 技术债
 
-- [ ] `send` 密码作为命令行参数会进入 shell history / 进程列表（需要 `--stdin`）。
 - [ ] 无内置 TLS；远程只能 SSH 隧道或自建反代。
 - [ ] daemon 重启会终止运行中任务，之后标记 `lost`。
 - [ ] 任务结果默认不自动清理（有意为之），长期运行需要 `ack`/`prune`。
@@ -75,7 +67,7 @@
 - [ ] 没有 shell completion。
 - [ ] 单元测试覆盖 store/事件/配置/API，CLI 参数解析主要靠冒烟测试。
 
-## 已完成（M1 + M2 attach）
+## 已完成（M1 + M2 attach/send）
 
 - [x] daemon + CLI + HTTP API。
 - [x] PTY backend（预编译 node-pty）与 pipe 降级。
@@ -88,15 +80,16 @@
 - [x] SSE 事件流、`Last-Event-ID` 回放、`events`、`watch`、`task.acknowledged`。
 - [x] attach WebSocket：hello、环形缓冲回放、实时输出、二进制输入、resize、read-only、多客户端、Ctrl-] detach。
 - [x] attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收。
+- [x] send `--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`、pty/pipe 换行区分。
 - [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
 - [x] systemd unit 改为 `After=network.target`，移除 `network-online.target` 等待。
-- [x] 41 个测试。
+- [x] 42 个测试。
 
 ## 建议顺序
 
-1. send 收尾 + `--stdin`（安全与可靠性）。
-2. 通知 sink（SSE 已就绪，接桌面端/IM 很快）。
-3. 签收前导出与显式 prune。
-4. TLS / 远程访问加固。
-5. PTY 冒烟测试、Windows/macOS 验收。
+1. 通知 sink（SSE 已就绪，接桌面端/IM 很快）。
+2. 签收前导出与显式 prune。
+3. TLS / 远程访问加固。
+4. PTY 冒烟测试、Windows/macOS 验收。
+5. systemd 模板与 `serve --daemon`。

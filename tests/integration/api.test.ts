@@ -194,6 +194,25 @@ describe('taskify HTTP API', () => {
     expect(log.data.toString()).toContain(`TASKIFY=${task.id} ID=${task.id}`);
   });
 
+  it('waits for output before sending input', async () => {
+    const task = await client.createTask({
+      name: 'wait-output',
+      command: ['sh', '-c', 'sleep 0.2; printf "PASSWORD:"; read x; echo "GOT:$x"'],
+    });
+
+    await client.waitForOutput(task.id, /PASSWORD:/, 3000);
+    await client.input(task.id, 'secret', true);
+
+    const done = await waitFor(() => client.getTask(task.id), (value) => value.status !== 'running');
+    expect(done.status).toBe('exited');
+    expect(done.exitCode).toBe(0);
+    const log = await waitFor(
+      () => client.getLogs(task.id, { tail: 64 * 1024 }),
+      (value) => value.data.toString().includes('GOT:secret'),
+    );
+    expect(log.data.toString()).toContain('GOT:secret');
+  });
+
   it('sends enter as LF for pipe backend input', async () => {
     const task = await client.createTask({
       name: 'pipe-input',
