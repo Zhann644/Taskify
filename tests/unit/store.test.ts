@@ -50,6 +50,27 @@ describe('Store', () => {
     expect(loaded?.revision).toBe(4);
   });
 
+  it('allocates persistent numeric ids without reusing deleted ids', () => {
+    const store = new Store(dir);
+    expect(store.allocateTaskId()).toBe('1');
+    expect(store.allocateTaskId()).toBe('2');
+    expect(store.allocateTaskId()).toBe('3');
+    store.upsert(makeTask({ id: '1', logFile: 'logs/1.log' }));
+    store.upsert(makeTask({ id: '3', logFile: 'logs/3.log' }));
+    store.flush();
+    store.close();
+
+    const reloaded = new Store(dir);
+    reloaded.load();
+    expect(reloaded.allocateTaskId()).toBe('4');
+    reloaded.remove('3');
+    reloaded.flush();
+
+    const third = new Store(dir);
+    third.load();
+    expect(third.allocateTaskId()).toBe('5');
+  });
+
   it('removes tasks and reports counts', () => {
     const store = new Store(dir);
     store.upsert(makeTask({ id: 't_aaa111', status: 'running' }));

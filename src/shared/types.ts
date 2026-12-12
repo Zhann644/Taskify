@@ -95,6 +95,7 @@ export interface EventPayloads {
     signal: string | null;
     endedAt: string;
   };
+  'task.acknowledged': { id: string };
   'task.removed': { id: string };
 }
 

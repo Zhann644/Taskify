@@ -52,6 +52,7 @@ interface RunOptions {
   cwd?: string;
   env: string[];
   shell?: boolean;
+  argv?: boolean;
   timeout?: string;
   cols: string;
   rows: string;
@@ -61,6 +62,7 @@ interface RunOptions {
 
 interface LsOptions {
   all?: boolean;
+  running?: boolean;
   status?: string;
   since?: string;
 }
@@ -89,6 +91,10 @@ interface EventsOptions {
 
 interface RmOptions {
   force?: boolean;
+}
+
+interface AckOptions {
+  all?: boolean;
 }
 
 interface TokenOptions {
@@ -125,6 +131,7 @@ export function buildProgram(): Command {
   registerStop(program);
   registerKill(program);
   registerRm(program);
+  registerAck(program);
   registerToken(program);
   registerConfig(program);
   registerDown(program);
@@ -198,12 +205,13 @@ function registerServe(program: Command): void {
 function registerRun(program: Command): void {
   program
     .command('run')
-    .description('start a task in the background (does not occupy the console)')
-    .argument('[command...]', 'command to execute; use -- before command flags')
+    .description('start a task in the background; a single quoted command runs through a shell')
+    .argument('[command...]', 'command to execute; quote shell expressions as one argument')
     .option('--name <name>', 'human-readable task name')
     .option('--cwd <dir>', 'working directory (default: current directory)')
     .option('--env <KEY=VALUE>', 'extra environment variable (repeatable)', collect, [] as string[])
-    .option('--shell', 'run the command through a shell')
+    .option('--shell', 'force shell execution even with multiple arguments')
+    .option('--argv', 'execute arguments directly, never through a shell')
     .option('--timeout <duration>', 'kill the task after e.g. 30s / 10m / 2h')
     .option('--cols <n>', 'PTY columns', String(DEFAULT_COLS))
     .option('--rows <n>', 'PTY rows', String(DEFAULT_ROWS))
@@ -212,13 +220,17 @@ function registerRun(program: Command): void {
     .action(async (commandArgs: string[] | undefined, options: RunOptions) => {
       const args = commandArgs ?? [];
       if (args.length === 0) usageError('run requires a command, e.g. taskify run -- npm run dev');
+      if (options.argv && options.shell) usageError('--shell and --argv cannot be used together');
 
       const globalOptions = program.opts<GlobalOptions>();
       const client = clientFor(program);
       const timeoutMs = parseDuration(options.timeout);
+      // 单个参数通常是用户引号包住的 shell 表达式（含 &&、|、重定向等）；
+      // 多参数保持 argv 直连，避免误解释参数。--argv 可强制直连。
+      const useShell = options.argv ? false : options.shell === true || args.length === 1;
       const request: CreateTaskRequest = {
         command: args,
-        shell: options.shell === true,
+        shell: useShell,
         cwd: resolvePath(options.cwd ?? process.cwd()),
         env: parseEnvPairs(options.env),
         cols: parseRange(options.cols, 'cols', MIN_COLS, MAX_COLS, DEFAULT_COLS),
@@ -248,29 +260,41 @@ function registerRun(program: Command): void {
 function registerLs(program: Command): void {
   program
     .command('ls')
-    .description('list tasks (running by default)')
-    .option('--all', 'include finished tasks')
+    .description('list tasks; finished tasks stay until acknowledged')
+    .option('--running', 'only running tasks')
+    .option('--all', 'include finished tasks (default)')
     .option('--status <status>', 'filter by status')
     .option('--since <iso>', 'only tasks updated since this ISO timestamp')
     .action(async (options: LsOptions) => {
       const client = clientFor(program);
+      const status = options.running ? 'running' : options.status;
       const tasks = await client.listTasks({
-        all: options.all === true,
-        status: options.status,
+        all: true,
+        status,
         updatedSince: options.since,
+      });
+      const sorted = [...tasks].sort((a, b) => {
+        const aRunning = a.status === 'running' ? 0 : 1;
+        const bRunning = b.status === 'running' ? 0 : 1;
+        if (aRunning !== bRunning) return aRunning - bRunning;
+        return b.updatedAt.localeCompare(a.updatedAt);
       });
 
       if (program.opts<GlobalOptions>().json) {
-        out.printJson(tasks);
+        out.printJson(sorted);
         return;
       }
-      if (tasks.length === 0) {
-        process.stdout.write(out.dim(options.all ? 'no tasks' : 'no running tasks (use --all to include finished)') + '\n');
+      if (sorted.length === 0) {
+        process.stdout.write(out.dim(status === 'running' ? 'no running tasks' : 'no tasks') + '\n');
         return;
       }
-      out.printTasks(tasks);
-      if (!options.all && !options.status) {
-        process.stdout.write(out.dim('showing running tasks; use --all to include finished') + '\n');
+      out.printTasks(sorted);
+
+      const finished = sorted.filter((task) => task.status !== 'running').length;
+      if (finished > 0) {
+        process.stdout.write(
+          out.dim(`${finished} finished task(s) kept until acknowledged; run "taskify ack <id>" (or --all)`) + '\n',
+        );
       }
     });
 }
@@ -542,7 +566,7 @@ function registerKill(program: Command): void {
 function registerRm(program: Command): void {
   program
     .command('rm')
-    .description('remove a finished task and its logs')
+    .description('force-remove a task and its logs')
     .argument('<id>', 'task id')
     .option('--force', 'stop the task first if running')
     .action(async (id: string, options: RmOptions) => {
@@ -550,6 +574,60 @@ function registerRm(program: Command): void {
       await client.deleteTask(id, options.force === true);
       if (program.opts<GlobalOptions>().json) out.printJson({ ok: true, id });
       else process.stdout.write(`removed ${id}\n`);
+    });
+}
+
+function registerAck(program: Command): void {
+  program
+    .command('ack')
+    .description('acknowledge finished tasks and delete their results and logs')
+    .argument('[ids...]', 'task ids; omit to list finished tasks')
+    .option('--all', 'acknowledge all finished tasks')
+    .action(async (ids: string[] | undefined, options: AckOptions) => {
+      const globalOptions = program.opts<GlobalOptions>();
+      const client = clientFor(program);
+      const explicit = ids ?? [];
+
+      let targets: string[];
+
+      if (options.all) {
+        const tasks = await client.listTasks({ all: true });
+        targets = tasks.filter((task) => isTerminalStatus(task.status)).map((task) => task.id);
+        if (targets.length === 0) {
+          if (globalOptions.json) out.printJson({ acknowledged: [] });
+          else process.stdout.write('nothing to acknowledge\n');
+          return;
+        }
+      } else if (explicit.length === 0) {
+        const tasks = await client.listTasks({ all: true });
+        const finished = tasks.filter((task) => isTerminalStatus(task.status));
+        if (finished.length === 0) {
+          process.stdout.write('nothing to acknowledge\n');
+          return;
+        }
+        if (globalOptions.json) {
+          out.printJson(finished);
+          return;
+        }
+        out.printTasks(finished);
+        const first = finished[0]?.id ?? '<id>';
+        process.stdout.write(out.dim(`acknowledge one: taskify ack ${first} | all: taskify ack --all`) + '\n');
+        return;
+      } else {
+        targets = explicit;
+      }
+
+      const acknowledged: string[] = [];
+      for (const id of targets) {
+        await client.ackTask(id);
+        acknowledged.push(id);
+      }
+
+      if (globalOptions.json) {
+        out.printJson({ ok: true, acknowledged });
+      } else {
+        process.stdout.write(`acknowledged ${acknowledged.length} task(s): ${acknowledged.join(', ')}\n`);
+      }
     });
 }
 

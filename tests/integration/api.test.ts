@@ -52,7 +52,7 @@ describe('taskify HTTP API', () => {
       name: 'echo-test',
       command: ['sh', '-c', 'echo out; echo err >&2; exit 3'],
     });
-    expect(task.id).toMatch(/^t_[a-z0-9]{6}$/);
+    expect(task.id).toMatch(/^\d+$/);
     expect(task.mode).toBe('pipe');
 
     const done = await waitFor(
@@ -183,6 +183,42 @@ describe('taskify HTTP API', () => {
 
     await client.deleteTask(task.id);
     await expect(client.getTask(task.id)).rejects.toMatchObject({ status: 404, code: 'not_found' });
+  });
+
+  it('keeps finished results until acknowledged and emits ack events', async () => {
+    const task = await client.createTask({ name: 'keep-me', command: ['sh', '-c', 'echo result; exit 7'] });
+    const done = await waitFor(() => client.getTask(task.id), (value) => value.status !== 'running');
+    expect(done.status).toBe('failed');
+    expect(done.exitCode).toBe(7);
+
+    const listed = await client.listTasks({ all: true });
+    expect(listed.map((item) => item.id)).toContain(task.id);
+
+    const log = await waitFor(
+      () => client.getLogs(task.id, { tail: 64 * 1024 }),
+      (value) => value.data.toString().includes('result'),
+    );
+    expect(log.data.toString()).toContain('result');
+
+    const before = server.bus.currentSeq;
+    await client.ackTask(task.id);
+
+    await expect(client.getTask(task.id)).rejects.toMatchObject({ status: 404, code: 'not_found' });
+    expect((await client.listTasks({ all: true })).map((item) => item.id)).not.toContain(task.id);
+
+    const eventTypes = server.bus.replayAfter(before).events.map((event) => event.type);
+    expect(eventTypes).toContain('task.acknowledged');
+    expect(eventTypes).toContain('task.removed');
+  });
+
+  it('refuses to acknowledge a running task', async () => {
+    const task = await client.createTask({ name: 'running-ack', command: ['sh', '-c', 'sleep 5'] });
+
+    await expect(client.ackTask(task.id)).rejects.toMatchObject({ status: 409, code: 'conflict' });
+    expect((await client.getTask(task.id)).status).toBe('running');
+
+    await client.signal(task.id, 'SIGTERM', true);
+    await waitFor(() => client.getTask(task.id), (value) => value.status !== 'running');
   });
 
   it('filters task lists by status and updatedSince', async () => {

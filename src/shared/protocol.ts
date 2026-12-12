@@ -1,6 +1,10 @@
 import type { TaskStatus } from './types';
 
-export const TASK_ID_RE = /^t_[a-z0-9]{6}$/;
+/**
+ * 新任务使用递增数字 ID（1、2、42），便于人工输入。
+ * 旧版本生成的 t_xxxxxx ID 继续接受，保证历史任务仍可访问。
+ */
+export const TASK_ID_RE = /^(?:\d+|t_[a-z0-9]{6})$/;
 export const STATE_RE = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 export const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -51,5 +55,6 @@ export const EVENT_REPLAY_TYPES = [
   'task.started',
   'task.state_updated',
   'task.exited',
+  'task.acknowledged',
   'task.removed',
 ] as const;

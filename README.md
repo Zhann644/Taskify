@@ -20,10 +20,10 @@ node dist/index.js token --save
 node dist/index.js run --name dev:web --cwd /srv/app -- npm run dev:web
 
 node dist/index.js ls
-node dist/index.js logs t_7k2m9x -f
-node dist/index.js status t_7k2m9x
-node dist/index.js wait t_7k2m9x       # 退出码透传任务退出码
-node dist/index.js stop t_7k2m9x
+node dist/index.js logs 42 -f
+node dist/index.js status 42
+node dist/index.js wait 42       # 退出码透传任务退出码
+node dist/index.js stop 42
 ```
 
 安装成全局命令后可直接用 `taskify`：
@@ -32,6 +32,43 @@ node dist/index.js stop t_7k2m9x
 npm link
 taskify --help
 ```
+
+## 命令执行方式
+
+- **单个参数默认走 shell**，`&&`、`|`、重定向、循环可以直接写：
+  ```bash
+  taskify run 'npm run build && npm test'
+  taskify run 'for i in 1 2 3; do echo $i; done'
+  taskify run 'echo start | tee /tmp/start.log'
+  ```
+- **多个参数按 argv 直接执行**，不经过 shell：
+  ```bash
+  taskify run npm run dev:web
+  taskify run -- sudo apt update
+  ```
+- 多参数但需要 shell 语义时加 `--shell`：
+  ```bash
+  taskify run --shell echo one '&&' echo two
+  ```
+- 单个参数但需要按 argv 直接执行时加 `--argv`（比如带空格的二进制路径）：
+  ```bash
+  taskify run --argv '/opt/My App/bin/run'
+  ```
+- `--shell` 和 `--argv` 互斥。命令自身的选项放在 `--` 之后，避免被 taskify 解析。
+
+## 任务 ID
+
+新任务使用递增数字 ID：`1`、`2`、`42`，直接输入即可：
+
+```bash
+taskify logs 42
+taskify status 42
+taskify ack 42
+```
+
+- ID 计数器持久化在 `state.json` 的 `nextId`，删除任务不会复用 ID。
+- 历史 `t_xxxxxx` 格式的任务继续兼容，仍可用原 ID 访问。
+- 数字 ID 不是秘密，API 访问仍然依赖 token。
 
 ## 任务自更新 + 事件订阅
 
@@ -62,19 +99,40 @@ curl -sS -X POST "$TASKIFY_API_URL/v1/tasks/$TASKIFY_TASK_ID/state" \
 管理员也可以直接更新指定任务：
 
 ```bash
-taskify update t_7k2m9x --state waiting_input --message "等待确认"
+taskify update 42 --state waiting_input --message "等待确认"
 ```
 
 订阅事件（SSE，支持断线重连与 `Last-Event-ID` 回放）：
 
 ```bash
 taskify events                     # 所有事件
-taskify events --task t_7k2m9x     # 单任务
+taskify events --task 42     # 单任务
 taskify events --types task.state_updated,task.exited --json
-taskify watch t_7k2m9x             # 跟踪到任务结束
+taskify watch 42             # 跟踪到任务结束
 ```
 
 事件信封包含 `seq/type/at/taskId/data`；未来的 Windows/macOS 客户端可以直接消费这个流发通知。
+
+## 结果保留与签收
+
+任务结束后**不会自动删除**：记录和日志会一直保留，直到你显式签收或删除。
+
+```bash
+taskify run --name build -- sh -c 'make && echo done'
+
+taskify ls                 # 默认显示运行中 + 已结束任务，运行中排前面
+taskify logs <id>          # 查看结果
+taskify status <id>        # 查看退出码、耗时、状态
+
+taskify ack <id>           # 签收：删除该任务记录和日志
+taskify ack --all          # 签收所有已结束任务
+taskify ack                # 不带参数：只列出待签收任务，不删除
+```
+
+- 运行中的任务不能签收，先 `taskify stop <id>`
+- `taskify rm <id>` 仍保留为强制删除（`--force` 可删运行中任务）
+- 签收会广播 `task.acknowledged` 和 `task.removed` 事件，桌面端可以据此清理通知
+- 目前没有自动清理策略；`state.json` 和日志只会在 `ack` / `rm` 后减少
 
 ## 远程使用
 
@@ -102,13 +160,14 @@ taskify --server local ...
 ```
 serve           启动 daemon
 run             提交任务（默认后台）
-ls / status     列表 / 详情
+ls / status     列表 / 详情（默认包含已结束任务）
 logs            日志，-f 跟随
 update          更新任务状态
 events / watch  订阅事件 / 跟踪单任务
 wait            等待并按任务退出码退出
 stop / kill     优雅停止 / 强杀
-rm              删除任务与日志
+ack             签收已结束任务，删除记录与日志
+rm              强制删除任务与日志
 send            向 stdin 写输入
 token           读取/保存服务端 token（本机）
 config          客户端配置
@@ -129,9 +188,20 @@ npm test
 npm run build
 ```
 
-当前测试：32 个用例，覆盖事件总线、存储恢复、环形缓冲、鉴权、客户端配置，以及进程内 HTTP/SSE 集成。
+当前测试：35 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、鉴权、客户端配置、ack/保留语义，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
+
+## 重新构建并重载系统服务
+
+目标机已注册 `taskifyd.service` 时，直接运行 [scripts/reload.sh](scripts/reload.sh)：
+
+```bash
+./scripts/reload.sh          # 重启前交互确认
+./scripts/reload.sh --yes    # 跳过确认（会终止运行中的任务）
+```
+
+脚本依次执行 `npm install` → `npm run build` → `npm install -g .`，然后 `sudo systemctl daemon-reload` + `sudo systemctl restart taskifyd`，最后轮询 `/v1/info` 确认服务就绪。需要目标机已有该 unit；服务名、端口、状态目录可通过 `TASKIFY_SERVICE`、`TASKIFY_PORT`、`TASKIFY_STATE_DIR` 覆盖。
 
 ## 设计
 

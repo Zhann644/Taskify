@@ -204,7 +204,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: Ser
     throw methodNotAllowed(method, path);
   }
 
-  const match = /^\/v1\/tasks\/(t_[a-z0-9]{6})(?:\/(state|input|resize|signal|logs))?$/.exec(path);
+  const match = /^\/v1\/tasks\/([0-9]+|t_[a-z0-9]{6})(?:\/(state|input|resize|signal|logs|ack))?$/.exec(path);
   if (match) {
     const taskId = match[1] as string;
     if (!TASK_ID_RE.test(taskId)) throw new AppError(404, errorCodes.notFound, 'task not found');
@@ -246,6 +246,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: Ser
         'x-taskify-size': String(size),
       });
       res.end(data);
+      return;
+    }
+
+    if (action === 'ack' && method === 'POST') {
+      requireAdmin(principal);
+      const acknowledged = ctx.manager.acknowledge(taskId);
+      sendJson(res, 200, { ok: true, id: acknowledged.id });
       return;
     }
 

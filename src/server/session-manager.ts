@@ -1,7 +1,7 @@
 import { statSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AppError, errorCodes } from '../shared/errors';
-import { newSecret, newTaskId } from '../shared/id';
+import { newSecret } from '../shared/id';
 import {
   API_URL_ENV,
   LOG_MAX_BYTES,
@@ -143,7 +143,7 @@ export class SessionManager {
     }
 
     const normalized = this.normalizeCreate(request);
-    const id = newTaskId();
+    const id = this.store.allocateTaskId();
     const taskSecret = newSecret();
     const mode = await this.pickMode(normalized.backend);
 
@@ -379,6 +379,19 @@ export class SessionManager {
 
   kill(id: string): Task {
     return this.signal(id, 'SIGKILL', false);
+  }
+
+  /**
+   * 签收：已结束任务的结果保留到用户显式签收；签收会删除任务记录与日志。
+   * 运行中的任务必须先 stop/kill，避免误删还在产生的结果。
+   */
+  acknowledge(id: string): Task {
+    const task = this.get(id);
+    if (task.status === 'running' || this.sessions.has(id)) {
+      throw new AppError(409, errorCodes.conflict, `task ${id} is still running; stop it before acknowledging`);
+    }
+    this.bus.publish('task.acknowledged', { id }, id);
+    return this.remove(id, false);
   }
 
   remove(id: string, force = false): Task {

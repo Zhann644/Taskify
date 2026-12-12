@@ -103,6 +103,10 @@ export class ApiClient {
     return this.request<Task>('POST', `/v1/tasks/${encodeURIComponent(id)}/signal`, { signal, escalate });
   }
 
+  async ackTask(id: string): Promise<void> {
+    await this.request('POST', `/v1/tasks/${encodeURIComponent(id)}/ack`);
+  }
+
   async shutdown(): Promise<void> {
     await this.request('POST', '/v1/admin/shutdown');
   }

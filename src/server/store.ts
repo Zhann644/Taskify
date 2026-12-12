@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isTerminalStatus, TERMINAL_STATUSES } from '../shared/protocol';
+import { isTerminalStatus, TASK_ID_RE, TERMINAL_STATUSES } from '../shared/protocol';
 import type { Task, TaskStatus } from '../shared/types';
 import { ensurePrivateDir } from '../shared/paths';
 
 interface PersistedState {
   schemaVersion: 1;
+  nextId?: number;
   tasks: Task[];
 }
 
@@ -20,6 +21,7 @@ export class Store {
   private readonly tasks = new Map<string, Task>();
   private timer: NodeJS.Timeout | null = null;
   private closed = false;
+  private nextId = 1;
 
   constructor(private readonly dir: string) {
     ensurePrivateDir(dir);
@@ -40,11 +42,25 @@ export class Store {
     if (parsed.schemaVersion !== SCHEMA_VERSION) {
       throw new Error(`unsupported state.json schemaVersion: ${String(parsed.schemaVersion)}`);
     }
+
+    this.nextId =
+      typeof parsed.nextId === 'number' && Number.isSafeInteger(parsed.nextId) && parsed.nextId > 0
+        ? parsed.nextId
+        : 1;
     if (!Array.isArray(parsed.tasks)) return;
 
     const now = new Date().toISOString();
     for (const task of parsed.tasks) {
-      if (!task || typeof task.id !== 'string' || !task.id.startsWith('t_')) continue;
+      if (!task || typeof task.id !== 'string' || !TASK_ID_RE.test(task.id)) continue;
+
+      // 新 ID 是递增数字；从已有任务里兜底恢复计数器，兼容没有 nextId 的旧 state。
+      if (/^\d+$/.test(task.id)) {
+        const numeric = Number(task.id);
+        if (Number.isSafeInteger(numeric) && numeric >= this.nextId) {
+          this.nextId = numeric + 1;
+        }
+      }
+
       if (task.status === 'running') {
         // 进程内的 PTY/pipe 已随上个 daemon 退出，只能标记丢失。
         task.status = 'lost';
@@ -86,6 +102,14 @@ export class Store {
     return existed;
   }
 
+  /** 分配下一个数字任务 ID；计数器持久化，删除旧任务不会导致复用。 */
+  allocateTaskId(): string {
+    const id = String(this.nextId);
+    this.nextId += 1;
+    this.scheduleSave();
+    return id;
+  }
+
   counts(): Record<TaskStatus, number> {
     const counts: Record<TaskStatus, number> = {
       running: 0,
@@ -108,7 +132,7 @@ export class Store {
       this.timer = null;
     }
     if (this.closed) return;
-    const state: PersistedState = { schemaVersion: SCHEMA_VERSION, tasks: this.list() };
+    const state: PersistedState = { schemaVersion: SCHEMA_VERSION, nextId: this.nextId, tasks: this.list() };
     const tmp = `${this.file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
     renameSync(tmp, this.file);

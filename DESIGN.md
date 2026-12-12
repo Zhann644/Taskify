@@ -25,6 +25,7 @@ Taskify 把「命令的执行」从「你的终端」里拆出来：
 | 关键时能介入 | `taskify attach` 直接接管终端输入输出，`taskify send` 注入按键 |
 | 能够退出 | `Ctrl-]` 分离，任务继续运行；可多次重连 |
 | 事后可查 | 输出同时写入日志文件，环形缓冲支持重连回放 |
+| 结果不丢 | 任务结束不自动删除，默认 `ls` 可见；`taskify ack` 签收后才清理记录和日志 |
 | 任务运行中可上报状态 | 任务通过注入的 `TASKIFY_*` 环境变量 + `taskify update` 更新 `state/message/progress/data`，进程继续运行 |
 | 未来客户端订阅 | `GET /v1/events` SSE 事件流，支持 Last-Event-ID 回放；桌面端（Windows/macOS）订阅后自行发通知 |
 
@@ -38,18 +39,18 @@ taskify run --name dev:web --cwd /srv/app -- npm run dev:web
 taskify run --name ts-upgrade -- sudo apt-get install -y tailscale
 
 # 随时介入
-taskify attach t_7k2m9x        # Ctrl-] 退出，任务继续
-taskify send t_7k2m9x 'Y' --enter   # 回答交互式提示
+taskify attach 42        # Ctrl-] 退出，任务继续
+taskify send 42 'Y' --enter   # 回答交互式提示
 
 # 循环进程运行中上报状态（进程不需要退出）
 taskify update --state polling --progress 60 --message "已处理 60%"
 
 # 订阅状态变更；未来桌面端消费同一事件流发通知
-taskify events --task t_7k2m9x
+taskify events --task 42
 
 # 远程操作
 taskify --server prod ls
-taskify --server prod attach t_7k2m9x
+taskify --server prod attach 42
 ```
 
 ### 1.3 非目标（v1 明确不做）
@@ -221,7 +222,7 @@ done
 ```
 
 - 任务不传 `taskId` 时，`taskify update` 自动读取上述三个环境变量，使用任务级 token 上报；
-- 管理员也可以 `taskify update t_xxx --state ...`（走普通客户端配置）；
+- 管理员也可以 `taskify update 42 --state ...`（走普通客户端配置）；
 - 任务**不能**把自己的 `status` 改成 `exited`，生命周期以进程退出为准；
 - 速率限制：每任务约 20 次/秒，超出返回 `429`；`data` 超过 8 KiB 返回 `400`。
 
@@ -236,10 +237,10 @@ taskify
 ├── serve                   启动 daemon（--daemon 后台）
 ├── down                    停止 daemon
 ├── run [-- cmd...]         提交任务（默认 detach）
-│     --name <n>  --cwd <p>  --env K=V  --shell
+│     --name <n>  --cwd <p>  --env K=V  --shell|--argv
 │     --timeout <dur>  --cols/--rows  --backend
 │     --attach（提交后立即 attach）  --wait（等待结束并返回退出码）
-├── ls [--all] [--json]     列出任务
+├── ls [--running] [--all]  列出任务（默认含已结束任务，运行中优先）
 ├── status <id> [--json]    查看单任务详情
 ├── logs <id> [--tail N] [-f]
 ├── attach <id> [--read-only] [--detach-key <键>]
@@ -250,7 +251,8 @@ taskify
 ├── wait <id>               等待结束，返回任务退出码
 ├── stop <id>               优雅停止（SIGTERM → 5s → SIGKILL）
 ├── kill <id>               强制 SIGKILL
-├── rm <id> [--force]       删除已结束任务及其日志
+├── rm <id> [--force]       强制删除（运行中需 force）
+├── ack [id...] [--all]     签收已结束任务，删除任务记录与日志
 ├── token [--show]          查看/生成服务端 token（本机）
 ├── config get|set|list     客户端服务器配置
 ├── doctor                  连通性、版本、PTY 能力自检
@@ -260,6 +262,7 @@ taskify
 ### 5.2 关键行为
 
 - **`run` 默认不占用控制台**：打印任务 ID、名称、状态和 attach 提示后立即退出。
+- **`run` 的命令模式**：单参数默认经 shell 执行（支持 `&&`、`|`、重定向、循环），多参数默认按 argv 直连；`--shell` / `--argv` 可强制覆盖，两者互斥。命令自身选项放在 `--` 之后。
 - **`attach` 是终端接管**：客户端 `setRawMode(true)`，WS 二进制帧 ↔ 本地终端；`Ctrl-]`（0x1D）被客户端拦截为 detach，**不发送给任务**；detach 后任务继续运行。
 - **窗口 resize**：客户端监听 `process.stdout` 的 `resize` 事件，发送 `{type:"resize",cols,rows}` 控制帧。
 - **多个 attach 客户端**：输出广播；输入默认共享（tmux 风格），`--read-only` 可只读旁听。最后一个客户端 detach 不影响任务。
@@ -268,6 +271,9 @@ taskify
 - **`update`**：任务内调用时自动使用注入的 `TASKIFY_TASK_ID/TOKEN/API_URL`；也支持管理员指定任务 ID。更新立即落盘并广播 `task.state_updated` 事件。
 - **`events`**：消费 SSE，断线自动重连并携带 `Last-Event-ID`；服务端无法补齐时收到 `server.reset`，客户端可用 `ls` 重新对齐。`--task` 过滤单任务，`--types` 过滤事件类型。新连接会先收到缓冲内的最近事件。
 - **`watch`**：`events --task <id>` 的便捷形式，遇到 `task.exited` 自动退出并打印最终状态。
+- **结果保留**：任务进入终态后记录和日志保留，`ls` 默认同时显示运行中与已结束任务（运行中优先，已结束按更新时间倒序），方便回看结果。
+- **`ack`**：签收已结束任务，删除任务记录和日志；`ack --all` 清理全部已结束任务；不带参数时只列出待签收任务。运行中的任务拒绝签收，必须先 `stop`/`kill`。签收广播 `task.acknowledged` 与 `task.removed`。
+- **`rm`**：强制删除通道，`--force` 可终止并删除运行中任务；日常使用 `ack` 更安全。
 
 ### 5.3 退出码
 
@@ -302,6 +308,8 @@ taskify
 
 ### 6.2 HTTP API
 
+任务 ID 为递增数字（`1`、`2`、`42`），`nextId` 持久化在 `state.json`，删除任务不会复用；历史 `t_xxxxxx` 继续接受，保证旧数据可访问。数字 ID 便于人工输入，但不作为秘密，访问仍依赖 token。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/v1/tasks` | 创建任务 |
@@ -312,6 +320,7 @@ taskify
 | POST | `/v1/tasks/:id/resize` | 调整 PTY 尺寸 |
 | POST | `/v1/tasks/:id/signal` | 发送信号 |
 | POST | `/v1/tasks/:id/state` | 任务自更新状态（任务 token 或管理员） |
+| POST | `/v1/tasks/:id/ack` | 签收已结束任务，删除记录与日志（管理员） |
 | GET | `/v1/tasks/:id/logs?tail=65536&offset=N` | 原始日志（`text/plain`，支持偏移续读） |
 | GET | `/v1/events?task=&types=` | SSE 事件订阅（支持 Last-Event-ID） |
 | GET | `/v1/info` | 版本、平台、PTY 能力、任务计数 |
@@ -337,7 +346,7 @@ taskify
 
 ```json
 {
-  "id": "t_7k2m9x",
+  "id": "42",
   "name": "dev:web",
   "command": ["npm", "run", "dev:web"],
   "shell": false,
@@ -359,14 +368,14 @@ taskify
   "data": { "stage": "compile" },
   "revision": 7,
   "updatedAt": "2026-12-12T06:12:03.000Z",
-  "logFile": "logs/t_7k2m9x.log"
+  "logFile": "logs/42.log"
 }
 ```
 
 错误格式与状态码：
 
 ```json
-{ "error": { "code": "not_found", "message": "task t_7k2m9x not found" } }
+{ "error": { "code": "not_found", "message": "task 42 not found" } }
 ```
 
 `400` 参数错误 / `401` 鉴权失败 / `404` 不存在 / `409` 状态冲突 / `429` 并发超限 / `500` 内部错误。
@@ -432,6 +441,7 @@ v2 再考虑 `--env-file` 与登录 shell 初始化。
 | `task.started` | 子进程启动 | `task` |
 | `task.state_updated` | 任务自更新 | `state/message/progress/data/revision/updatedAt` |
 | `task.exited` | 进程结束 | `status/exitCode/signal/endedAt` |
+| `task.acknowledged` | 用户签收 | `id` |
 | `task.removed` | 记录被删除 | `id` |
 
 事件信封示例：
@@ -441,7 +451,7 @@ v2 再考虑 `--env-file` 与登录 shell 初始化。
   "seq": 42,
   "type": "task.state_updated",
   "at": "2026-12-12T06:12:03.000Z",
-  "taskId": "t_7k2m9x",
+  "taskId": "42",
   "data": {
     "state": "polling",
     "message": "已处理 120 条",
@@ -525,7 +535,7 @@ $XDG_STATE_HOME/taskify/            # 默认 ~/.local/state/taskify，可用 TAS
 ├── server.pid                      # --daemon 模式
 ├── server.log                      # --daemon 模式 stdout/stderr
 └── logs/
-    └── t_7k2m9x.log                # 原始字节输出
+    └── 42.log                # 原始字节输出
 ```
 
 ### 7.2 内存与磁盘
@@ -533,6 +543,8 @@ $XDG_STATE_HOME/taskify/            # 默认 ~/.local/state/taskify，可用 TAS
 - **环形缓冲**：每任务 256 KiB（可配置），用于 attach 快速回放；32 个并发任务上限约 8 MiB。
 - **日志文件**：`createWriteStream` 追加；超过 10 MiB 轮转为 `.1`，更早的丢弃；`write()` 返回 false 时暂停 PTY，`drain` 后恢复。
 - **持久化时机**：状态迁移时写 `state.json`；任务自更新采用 200ms 防抖合并写，任务结束/daemon 退出时强制 flush。`state/message/progress/data/revision` 一并落盘。
+- **结果保留**：任务进入终态后记录和日志不会自动删除，默认保留到用户显式 `ack`（签收）或 `rm`；当前没有 TTL 自动清理，`state.json` 只在签收/删除后缩小。
+- **ID 计数器**：`nextId` 随 `state.json` 落盘，删除任务不回退；旧 state 没有 `nextId` 时从最大数字 ID + 1 恢复。
 - **事件缓冲不落盘**：事件环形缓冲只存在内存（默认 2000 条）；需要离线回放的场景用 `updatedSince` 或未来的 `LogSink`。
 - **env 不落盘**：`state.json` 只记录 env 的键名，避免 secret 泄漏；重启后不恢复任务，因此无需回放 env。任务 token 也不落盘。
 
@@ -543,7 +555,7 @@ $XDG_STATE_HOME/taskify/            # 默认 ~/.local/state/taskify，可用 TAS
 1. 校验 schemaVersion；
 2. 所有 `running` → `lost`，`endedAt` 补当前时间；
 3. 孤儿日志保留（按 id 可查）；
-4. 任务数量/日志大小清理：`taskify rm` 或启动时清理超过 N 天的已结束记录（v2）。
+4. 不自动清理已结束任务；由 `taskify ack` / `rm` 显式清理，未来如需 TTL 应作为显式配置。
 
 ---
 
@@ -591,7 +603,7 @@ daemon: kill(-pid, SIGTERM) → 5s 后 kill(-pid, SIGKILL)
 
 - **信任边界**：管理员 token 持有者 = 可在服务端用户权限下执行任意命令。任务级 token 只授予「更新/读取自己」的最小权限，任务之间相互隔离。不做「只读管理员 token」（v2 再考虑 scope）。
 - **默认最小暴露**：只绑回环；非回环必须显式 `--host`，并建议 TLS / SSH 隧道。
-- **输入校验**：任务 ID 白名单正则 `^t_[a-z0-9]{6}$`（防日志路径穿越）；信号名白名单；`cols/rows/timeout` 范围限制；`state` 白名单正则；`message`/`data` 长度上限；状态更新速率限制；请求体 1 MiB 上限；并发任务数上限（默认 32，超限 429）。
+- **输入校验**：任务 ID 白名单 `^(?:\d+|t_[a-z0-9]{6})$`（数字 ID 与历史 `t_xxx`；防日志路径穿越，数字 ID 不是秘密，鉴权仍靠 token）；信号名白名单；`cols/rows/timeout` 范围限制；`state` 白名单正则；`message`/`data` 长度上限；状态更新速率限制；请求体 1 MiB 上限；并发任务数上限（默认 32，超限 429）。
 - **不落敏感信息**：token 单独文件；任务 token 仅内存；env 值不持久化；错误与访问日志脱敏。
 - **文件权限**：token、config 为 `0600`；state 目录 `0700`。
 - **TLS**：`serve --tls-cert/--tls-key`，复用 `node:https`，WS 自动走 WSS。
@@ -631,7 +643,7 @@ src/
 │   ├── errors.ts            # AppError / HTTP 映射
 │   ├── paths.ts             # XDG 路径与默认值
 │   ├── version.ts           # 版本号
-│   └── id.ts                # t_xxxxxx / token 生成
+│   └── id.ts                # 数字任务 ID 分配 / token 生成
 tests/
 ├── unit/                    # store、buffer、config、参数校验
 ├── integration/             # 进程内 server + pipe backend + fetch/WS
@@ -656,7 +668,7 @@ tests/
 
 ## 12. 里程碑
 
-- **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、`run/ls/status/logs/update/events/watch/rm/wait/down`、集成测试。（已实现）
+- **M1 骨架 + 事件**：入口/命令路由、配置、HTTP server、TaskStore、pipe backend、事件总线、SSE、任务自更新与任务 token、结果保留与 `ack` 签收、`run/ls/status/logs/update/events/watch/ack/rm/wait/down`、集成测试。（已实现）
 - **M2 交互**：node-pty backend、WS attach、回放、resize、detach 键、`send/stop/kill`、多客户端、日志轮转。（`send/stop/kill` 已实现，attach 待做）
 - **M3 远程**：TLS、`serve --daemon`、systemd 模板、`doctor`、webhook sink。（`doctor` 已实现，其余待做）
 - **M4 加固**：超时、并发限制、错误码统一、e2e、PTY 真机验收；v2 再评估 supervisor 保活。
@@ -674,6 +686,7 @@ tests/
 7. **事件传输**：SSE（推荐，Last-Event-ID 语义与桌面端 HTTP 客户端最省事）；备选 WS 事件流。
 8. **事件保留**：内存 2000 条 + `updatedSince` 增量对齐（推荐）；v2 增加 `events.ndjson` 持久回放与 webhook。
 9. **任务 token 权限**：仅限自身 `state/logs/events`（推荐）；管理员才能跨任务操作。
+10. **结果保留**：任务结束不自动删除，默认 `ls` 可见，`ack` 签收后清理（已实现）；未来 TTL 只作为显式配置。
 
 ---
 
@@ -682,13 +695,13 @@ tests/
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，32 个用例通过（单元 + 进程内 API 集成）
-- 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法本地验证真实 PTY；集成测试走 pipe backend，PTY 探测结果为不可用
+- 测试：vitest 5.1.2，35 个用例通过（单元 + 进程内 API 集成）
+- 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 
 ## 附录 B：M1 实现状态
 
-已实现并通过冒烟测试的命令：`serve`、`run`、`ls`、`status`、`logs`（含 `-f`）、`send`、`update`、`events`、`watch`、`wait`、`stop`、`kill`、`rm`、`token`、`config`、`doctor`、`down`、`version`。
+已实现并通过冒烟测试的命令：`serve`、`run`、`ls`、`status`、`logs`（含 `-f`）、`send`、`update`、`events`、`watch`、`wait`、`stop`、`kill`、`ack`、`rm`、`token`、`config`、`doctor`、`down`、`version`。
 
 已验证：
 
@@ -696,6 +709,7 @@ tests/
 - 任务内通过注入的 `TASKIFY_*` + `taskify update` 自更新状态；
 - 任务 token 只能访问自身（列表/其他任务返回 403）；
 - SSE 实时事件、`Last-Event-ID` 回放、新连接缓冲回放；
+- 已结束任务默认保留、`ls` 可见、`logs` 可查；`ack` 签收后任务与日志删除；运行中任务拒绝签收；
 - stop 的 SIGTERM→SIGKILL 升级、timeout、rm、token --save、down。
 
 待做：`attach`（WS + raw mode + detach 键）、真实 PTY 验收、TLS、`serve --daemon`、webhook/桌面桥 sink。
