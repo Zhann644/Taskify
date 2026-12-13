@@ -201,6 +201,8 @@ taskify run --name build -- sh -c 'make && echo done'
 
 taskify ls                 # 默认显示运行中 + 已结束任务，运行中排前面
 taskify logs <id>          # 查看结果
+taskify logs <id> --new    # 首次记录当前位置，之后只输出新增内容
+taskify logs <id> --new -f # 只输出新增内容并继续跟随
 taskify status <id>        # 查看退出码、耗时、状态
 
 taskify ack <id>           # 签收：删除该任务记录和日志
@@ -209,6 +211,7 @@ taskify ack                # 不带参数：只列出待签收任务，不删除
 ```
 
 - 运行中的任务不能签收，先 `taskify stop <id>`
+- `taskify logs <id> --new` 把每个 server/task 的读取 offset 存在客户端 `~/.config/taskify/log-offsets.json`（0600）；首次运行只建立当前位置，不打印历史；`ack`/`rm` 会清理对应 offset
 - `taskify rm <id>` 仍保留为强制删除（`--force` 可删运行中任务）
 - 签收会广播 `task.acknowledged` 和 `task.removed` 事件，桌面端可以据此清理通知
 - 目前没有自动清理策略；`state.json` 和日志只会在 `ack` / `rm` 后减少
@@ -329,7 +332,7 @@ serve           启动 daemon
 run             提交任务（默认后台，--unit 运行打包任务）
 unit            unit list / show，查看 .taskify 模板
 ls / status     列表 / 详情（默认包含已结束任务）
-logs            日志，-f 跟随
+logs            日志，-f 跟随，--new 只输出新增
 attach          接管运行中任务终端，Ctrl-] detach
 update          更新任务状态
 events / watch  订阅事件 / 跟踪单任务
@@ -357,7 +360,7 @@ npm test
 npm run build
 ```
 
-当前测试：60 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、server 端 unit 解析/API、FS 目录浏览/创建 API、鉴权、客户端配置、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
+当前测试：63 个用例，覆盖事件总线、存储恢复、环形缓冲、数字 ID 分配、server 端 unit 解析/API、FS 目录浏览/创建 API、鉴权、客户端配置、logs --new offset、ack/保留语义、attach WebSocket 协议、TASKIFY 环境注入、send 等待匹配，以及进程内 HTTP/SSE 集成。
 
 开发沙箱内 `/dev/pts` 权限受限，无法创建真实 PTY；集成测试与冒烟测试走 pipe backend，真实交互需在普通 Linux 主机验收。
 

@@ -240,7 +240,7 @@ taskify
 ├── unit list|show          查看 server 端 ~/.taskify/units
 ├── ls [--running] [--all]  列出任务（默认含已结束任务，运行中优先）
 ├── status <id> [--json]    查看单任务详情
-├── logs <id> [--tail N] [-f]
+├── logs <id> [--tail N] [--new] [-f]
 ├── attach <id> [--read-only] [--tail N]
 ├── send <id> [data...] [--enter] [--stdin] [--wait-for regex]
 ├── update [id]             更新 state/message/progress/data（任务内可省略 id）
@@ -264,7 +264,7 @@ taskify
 - **`attach` 是终端接管**：客户端 `setRawMode(true)`，WS 二进制帧 ↔ 本地终端；`Ctrl-]`（0x1D）被客户端拦截为 detach，**不发送给任务**；detach 后任务继续运行。
 - **窗口 resize**：客户端监听 `process.stdout` 的 `resize` 事件，发送 `{type:"resize",cols,rows}` 控制帧。
 - **多个 attach 客户端**：输出广播；输入默认共享（tmux 风格），`--read-only` 可只读旁听。最后一个客户端 detach 不影响任务。
-- **`logs` 与 `attach` 的区别**：`logs` 读日志文件（可管道、可 `-f`），`attach` 是实时交互流并回放内存环形缓冲。
+- **`logs` 与 `attach` 的区别**：`logs` 读日志文件（可管道、可 `-f`、`--new` 只输出上次读取后的增量；offset 按 server/task 存在客户端 `log-offsets.json`，`ack`/`rm` 清理），`attach` 是实时交互流并回放内存环形缓冲。
 - **`send`**：把字符串写入 PTY/stdin；`--enter` 在 PTY 下追加 `\r`、pipe 下追加 `\n`；`--stdin` 从管道读到 EOF（避免密码进 argv/history）；`--wait-for <regex>` 轮询日志直到匹配再发送，`--wait-timeout` 默认 30s。
 - **`update`**：任务内调用时自动使用注入的 `TASKIFY_TASK_ID/TOKEN/API_URL`；也支持管理员指定任务 ID。更新立即落盘并广播 `task.state_updated` 事件。
 - **`events`**：消费 SSE，断线自动重连并携带 `Last-Event-ID`；服务端无法补齐时收到 `server.reset`，客户端可用 `ls` 重新对齐。`--task` 过滤单任务，`--types` 过滤事件类型。新连接会先收到缓冲内的最近事件。
@@ -765,7 +765,7 @@ desktop/                     # Windows 客户端
 - Node v26.15.0 / npm 12.2.3 / Arch Linux x86_64
 - TypeScript 7.0.2、tsup 9.0.0、tsup 产物已可运行
 - 依赖：commander 15.1.0、ws 8.23.2、@homebridge/node-pty-prebuilt-multiarch 0.15.0（预编译，加载正常）
-- 测试：vitest 5.1.2，60 个用例通过（单元 + 进程内 API/WebSocket/FS 集成）
+- 测试：vitest 5.1.2，63 个用例通过（单元 + 进程内 API/WebSocket/FS 集成）
 - 沙箱限制：`/dev/pts/ptmx` 不可用、无 `sudo`、无用户命名空间 → 无法在开发沙箱验证真实 PTY；集成测试走 pipe backend。系统服务环境（systemd，非沙箱）实测 `ptyAvailable=true`，PTY 后端可用。
 - npm 全局缓存 `/home/zhann/.npm` 存在 root 归属文件导致 EACCES；项目内 `.npmrc` 已改用 `.npm-cache` 规避
 

@@ -13,6 +13,7 @@ import {
   saveConfig,
   setConfigValue,
 } from '../client/config';
+import { clearLogOffset, getLogOffset, setLogOffset } from '../client/log-offsets';
 import { DEFAULT_HOST, DEFAULT_PORT, MAX_CONCURRENT_TASKS, OUTPUT_RING_BYTES, stateDir, tokenFile } from '../shared/paths';
 import {
   DEFAULT_COLS,
@@ -76,6 +77,7 @@ interface LsOptions {
 interface LogsOptions {
   tail: string;
   follow?: boolean;
+  new?: boolean;
 }
 
 interface SendOptions {
@@ -464,7 +466,8 @@ function registerLogs(program: Command): void {
     .command('logs')
     .description('print or follow a task log')
     .argument('<id>', 'task id')
-    .option('--tail <bytes>', 'initial tail size in bytes', '65536')
+    .option('--tail <bytes>', 'initial tail size in bytes (ignored on first --new read)', '65536')
+    .option('--new', 'print only output produced since the previous --new read')
     .option('-f, --follow', 'follow appended output until the task ends')
     .action(async (id: string, options: LogsOptions) => {
       const client = clientFor(program);
@@ -473,9 +476,27 @@ function registerLogs(program: Command): void {
         if (chunk.length > 0) process.stdout.write(chunk);
       };
 
-      if (!options.follow) {
-        write((await client.getLogs(id, { tail })).data);
-        return;
+      let offset = 0;
+      if (options.new) {
+        const saved = getLogOffset(client.serverUrl, id);
+        if (saved === undefined) {
+          // First --new read establishes a baseline at the current end of the log.
+          const current = await client.getLogs(id, { tail: 0 });
+          offset = current.offset;
+          setLogOffset(client.serverUrl, id, offset);
+          if (!options.follow) return;
+        } else {
+          const chunk = await client.getLogs(id, { offset: saved });
+          write(chunk.data);
+          offset = chunk.offset;
+          setLogOffset(client.serverUrl, id, offset);
+          if (!options.follow) return;
+        }
+      } else {
+        const first = await client.getLogs(id, { tail });
+        write(first.data);
+        offset = first.offset;
+        if (!options.follow) return;
       }
 
       let stopped = false;
@@ -485,16 +506,13 @@ function registerLogs(program: Command): void {
       process.once('SIGINT', onSigint);
 
       try {
-        const first = await client.getLogs(id, { tail });
-        write(first.data);
-        let offset = first.offset;
-
         while (!stopped) {
           await sleep(300);
           const chunk = await client.getLogs(id, { offset });
           if (chunk.data.length > 0) {
             write(chunk.data);
             offset = chunk.offset;
+            if (options.new) setLogOffset(client.serverUrl, id, offset);
             continue;
           }
           const task = await client.getTask(id);
@@ -503,6 +521,7 @@ function registerLogs(program: Command): void {
             await sleep(100);
             const last = await client.getLogs(id, { offset });
             write(last.data);
+            if (options.new) setLogOffset(client.serverUrl, id, last.offset);
             break;
           }
         }
@@ -757,6 +776,11 @@ function registerRm(program: Command): void {
     .action(async (id: string, options: RmOptions) => {
       const client = clientFor(program);
       await client.deleteTask(id, options.force === true);
+      try {
+        clearLogOffset(client.serverUrl, id);
+      } catch {
+        // 清理客户端 offset 失败不应让删除任务报错。
+      }
       if (program.opts<GlobalOptions>().json) out.printJson({ ok: true, id });
       else process.stdout.write(`removed ${id}\n`);
     });
@@ -805,6 +829,11 @@ function registerAck(program: Command): void {
       const acknowledged: string[] = [];
       for (const id of targets) {
         await client.ackTask(id);
+        try {
+          clearLogOffset(client.serverUrl, id);
+        } catch {
+          // 清理客户端 offset 失败不应让 ack 报错。
+        }
         acknowledged.push(id);
       }
 

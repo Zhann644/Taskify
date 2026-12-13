@@ -14,12 +14,13 @@
 - M1 已实现：daemon/CLI、PTY/pipe 会话、日志保留、数字任务 ID、`ack` 签收、任务自更新、SSE 事件与回放、任务 token、systemd reload。
 - M2 attach/detach 已实现并完成 Arch 真机验收：WebSocket 回放/实时广播、二进制输入、resize、read-only、Ctrl-] detach、sudo 交互。
 - send 完成：`--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`（等提示再发送）、pipe/pty 换行区分。
+- `logs --new` 完成：按 server/task 持久化读取 offset，只输出上次读取后的新增内容；首次建立基线，`ack`/`rm` 清理。
 - Unit 完成并迁到 server：daemon 主机 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；未填字段遵循普通 run 默认（cwd/name/timeout 不强制覆盖）。
 - Windows 客户端：黑白灰任务列表 + 居中设置弹窗（约 560px、80vh、内部滚动、Esc/遮罩/焦点管理）、统一内联 SVG 图标、已完成任务只读输出、Unit 自定义 listbox、远端目录选择器（`/v1/fs`）、终端风格 CodeEditor、单实例、托盘/关闭到托盘、可选开机自启、静音系统通知（按状态/范围/单任务订阅）、自定义确认框；Actions run `48975624360` 成功，artifact 约 4.70 MB。
 - Windows 交付包：MSI/NSIS 已生成；最新 MSI 在主机 `artifacts/` 下（本地忽略，不提交）。
 - 任务环境注入 `TASKIFY=<id>`（类似 `TMUX` 的标记）以及 `TASKIFY_TASK_ID/TOKEN/API_URL`。
 - `taskifyd.service` 已改为 `After=network.target`，不再等待 `network-online.target`。
-- 测试：60 个用例通过（单元 + 进程内 API/WebSocket/FS 集成）。
+- 测试：63 个用例通过（单元 + 进程内 API/WebSocket/FS 集成）。
 - 运行环境：系统级 `taskifyd.service`（`User=zhann`，监听 `127.0.0.1:7420`），实测 `ptyAvailable=true`；**尚未改绑 Tailscale IP，Windows 客户端远程连接前必须处理**。
 
 ## P0：下一步优先做
@@ -148,6 +149,7 @@
 - [x] attach WebSocket：hello、环形缓冲回放、实时输出、二进制输入、resize、read-only、多客户端、Ctrl-] detach。
 - [x] attach raw mode、Ctrl-]、sudo 交互在 Arch 真机验收。
 - [x] send `--stdin`（密码不进 argv/history）、`--wait-for` + `--wait-timeout`、pty/pipe 换行区分。
+- [x] `logs --new`：客户端 offset 持久化、只输出增量，首个调用建立基线。
 - [x] Unit：server 端 `~/.taskify/units`、`GET /v1/units`、`GET /v1/units/:name`、CLI `unit list/show`/`run --unit` 走 token API；`git-push-retry` 共享给所有客户端。
 - [x] Unit 未填字段遵循普通 run 默认：cwd/name/timeout 不强制覆盖。
 - [x] Windows 客户端：简化列表/设置、设置弹窗、统一 SVG 图标、托盘、可选自启、静音通知订阅、自定义确认框、黑白灰重设计。
@@ -155,4 +157,4 @@
 - [x] pipe backend `send --enter` 使用 `\n`（pty 使用 `\r`），并加集成测试。
 - [x] 客户端配置/多服务器、`doctor`、systemd `scripts/reload.sh`。
 - [x] systemd unit 改为 `After=network.target`，移除 `network-online.target` 等待。
-- [x] 60 个测试。
+- [x] 63 个测试。
